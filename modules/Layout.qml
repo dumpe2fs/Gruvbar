@@ -7,7 +7,6 @@ Text {
     id: layoutText
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontSize
-    font.bold: true
     color: Theme.fg0
 
     text: NiriService.currentLayout

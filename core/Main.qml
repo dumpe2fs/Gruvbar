@@ -42,7 +42,7 @@ PanelWindow {
     Row {
         id: centerModules
         anchors.centerIn: parent
-        spacing: 10
+        spacing: 6
 
         Spotify {}
     }
@@ -51,7 +51,7 @@ PanelWindow {
         id: rightModules
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 20
+        spacing: 12
         rightPadding: 10
 
         Network {}

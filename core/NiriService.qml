@@ -5,7 +5,6 @@ import Quickshell.Io
 Item {
     id: niriService
 
-    property var workspaces: []
     property string activeWindow: ""
     property string currentLayout: ""
 
@@ -18,7 +17,6 @@ Item {
         triggeredOnStart: true
         onTriggered: {
             // Force re-run by toggling running state
-            if (!initialWorkspaces.running) initialWorkspaces.running = true
             if (!initialWindow.running) initialWindow.running = true
             if (!initialLayout.running) initialLayout.running = true
         }
@@ -31,7 +29,6 @@ Item {
         running: true
         stdout: SplitParser {
             onRead: data => {
-                if (data.includes("Workspaces changed")) initialWorkspaces.running = true
                 if (data.includes("Windows changed")) initialWindow.running = true
                 if (data.includes("Keyboard layouts changed")) initialLayout.running = true
             }
@@ -43,20 +40,6 @@ Item {
         id: restartTimer
         interval: 1000
         onTriggered: eventStream.running = true
-    }
-
-    Process {
-        id: initialWorkspaces
-        command: ["niri", "msg", "-j", "workspaces"]
-        running: false
-        stdout: SplitParser { 
-            onRead: data => {
-                try {
-                    var wss = JSON.parse(data)
-                    if (Array.isArray(wss)) niriService.workspaces = wss
-                } catch(e) {}
-            }
-        }
     }
 
     Process {
