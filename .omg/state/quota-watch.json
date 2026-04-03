@@ -1,0 +1,10 @@
+{
+  "turn_count": 9,
+  "last_session_id": "e68454bc-1c36-4e25-94c2-172bea075968",
+  "last_event_key": "e68454bc-1c36-4e25-94c2-172bea075968:transcript:af6d273aa0feb5de854a57ee53fdf5ac2f0cabe25f5e24aa6105ad5a603a41cc",
+  "last_transcript_hash": "af6d273aa0feb5de854a57ee53fdf5ac2f0cabe25f5e24aa6105ad5a603a41cc",
+  "last_model": "gemini-3-flash-preview",
+  "last_turn_total_tokens": 45126,
+  "last_session_total_tokens": 1071655,
+  "updated_at": "2026-04-03T12:08:03.362Z"
+}

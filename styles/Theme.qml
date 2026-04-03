@@ -1,0 +1,26 @@
+pragma Singleton
+
+import QtQuick
+
+QtObject {
+    id: qstTheme
+
+    // Gruvbox Dark Hard Palette
+    readonly property color bg0: "#1d2021"
+    readonly property color bg1: "#282828"
+    readonly property color bg2: "#32302f"
+    readonly property color fg0: "#ebdbb2"
+    readonly property color fg1: "#d5c4a1"
+    readonly property color gray: "#928374"
+    readonly property color red: "#cc241d"
+    readonly property color green: "#98971a"
+    readonly property color yellow: "#d79921"
+    readonly property color blue: "#458588"
+    readonly property color purple: "#b16286"
+    readonly property color aqua: "#689d6a"
+    readonly property color orange: "#d65d0e"
+
+    // Font Configuration
+    readonly property string fontFamily: "JetBrainsMono Nerd Font"
+    readonly property int fontSize: 18
+}

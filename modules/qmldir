@@ -1,0 +1,8 @@
+Clock 1.0 Clock.qml
+Memory 1.0 Memory.qml
+Network 1.0 Network.qml
+PulseAudio 1.0 PulseAudio.qml
+Workspaces 1.0 Workspaces.qml
+Window 1.0 Window.qml
+Spotify 1.0 Spotify.qml
+Layout 1.0 Layout.qml
