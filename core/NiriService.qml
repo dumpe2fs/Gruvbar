@@ -8,24 +8,10 @@ Item {
     property string activeWindow: ""
     property string currentLayout: ""
 
-    // Aggressive polling: 500ms ensures responsiveness even if stream buffers
-    Timer {
-        id: pollTimer
-        interval: 500
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: {
-            // Force re-run by toggling running state
-            if (!initialWindow.running) initialWindow.running = true
-            if (!initialLayout.running) initialLayout.running = true
-        }
-    }
-
-    // Stream with 'script' to trick niri into unbuffered TTY mode
+       // Stream with 'script' to trick niri into unbuffered TTY mode
     Process {
         id: eventStream
-        command: ["script", "-q", "-c", "niri msg event-stream", "/dev/null"]
+        command: ["niri", "msg", "event-stream"] 
         running: true
         stdout: SplitParser {
             onRead: data => {

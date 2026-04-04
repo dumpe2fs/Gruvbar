@@ -27,5 +27,5 @@ Text {
 
     Process { id: btopProcess; command: ["kitty", "-e", "btop"]; running: false }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: btopProcess.running = true }
-    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: memProcess.running = true }
+    Timer { interval: 15000; running: true; repeat: true; triggeredOnStart: true; onTriggered: memProcess.running = true }
 }

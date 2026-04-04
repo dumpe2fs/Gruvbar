@@ -39,7 +39,7 @@ Text {
         }
     }
 
-    Timer { interval: 15000; running: true; repeat: true; triggeredOnStart: true; onTriggered: netProcess.running = true }
+    Timer { interval: 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: netProcess.running = true }
     Process { id: clickProcess; command: ["kitty", "nmtui"]; running: false }
     MouseArea { anchors.fill: parent; onClicked: clickProcess.running = true }
 }
