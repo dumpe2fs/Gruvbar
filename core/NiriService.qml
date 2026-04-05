@@ -15,7 +15,7 @@ Item {
         running: true
         stdout: SplitParser {
             onRead: data => {
-                if (data.includes("Windows changed")) initialWindow.running = true
+                if (data.includes("Window")) initialWindow.running = true
                 if (data.includes("Keyboard layouts changed")) initialLayout.running = true
             }
         }

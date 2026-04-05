@@ -1,10 +1,10 @@
 {
-  "turn_count": 4,
-  "last_session_id": "ed9396f8-eb00-4bb9-8f77-b930f136c940",
-  "last_event_key": "ed9396f8-eb00-4bb9-8f77-b930f136c940:transcript:0d95693cb1dae028af121ebfbdad3e30c65cc320447dc958f51efed5fc4167d2",
-  "last_transcript_hash": "0d95693cb1dae028af121ebfbdad3e30c65cc320447dc958f51efed5fc4167d2",
-  "last_model": "gemini-3-flash-preview",
-  "last_turn_total_tokens": 29725,
-  "last_session_total_tokens": 452237,
-  "updated_at": "2026-04-03T16:57:01.631Z"
+  "turn_count": 5,
+  "last_session_id": "efce9bb8-ab99-42b5-bd6b-51017de80839",
+  "last_event_key": "efce9bb8-ab99-42b5-bd6b-51017de80839:transcript:91e970a13189afc1bf1cf0e43167121061d9e76ec7062857c28e27f7a0020e6c",
+  "last_transcript_hash": "91e970a13189afc1bf1cf0e43167121061d9e76ec7062857c28e27f7a0020e6c",
+  "last_model": "gemini-3.1-pro-preview",
+  "last_turn_total_tokens": 73243,
+  "last_session_total_tokens": 1687387,
+  "updated_at": "2026-04-04T18:40:04.661Z"
 }
