@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import "../styles"
+import "../core"
 
 Text {
     id: networkText
@@ -9,37 +10,17 @@ Text {
     color: status === "disconnected" ? Theme.orange : Theme.fg0
     textFormat: Text.StyledText
 
-    property string status: "disconnected"
-    property string interfaceName: ""
-    property string essid: ""
+    property string status: NiriService.networkStatus
+    property string interfaceName: NiriService.networkDevice
+    property string essid: NiriService.networkName
 
     text: {
-        var iconSize = "<font size=\"2\">" // Примерно 14px при базе 18
+        var iconSize = "<font size=\"2\">"
         if (status === "wifi") return iconSize + "</font> " + essid
         if (status === "ethernet") return iconSize + "</font> " + interfaceName
         return iconSize + "⚠</font> Disconnected"
     }
 
-    Process {
-        id: netProcess
-        command: ["bash", "-c", "nmcli -t -f active,type,device,name connection show | grep '^yes' | head -n1"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                var parts = data.split(":")
-                if (parts.length >= 4) {
-                    var type = parts[1]
-                    networkText.interfaceName = parts[2]
-                    networkText.essid = parts[3]
-                    if (type.indexOf("wireless") !== -1) networkText.status = "wifi"
-                    else if (type.indexOf("ethernet") !== -1 || type.indexOf("wired") !== -1) networkText.status = "ethernet"
-                    else networkText.status = "disconnected"
-                } else networkText.status = "disconnected"
-            }
-        }
-    }
-
-    Timer { interval: 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: netProcess.running = true }
-    Process { id: clickProcess; command: ["kitty", "nmtui"]; running: false }
+    Process { id: clickProcess; command: ["kitty", "-e", "nmtui"]; running: false }
     MouseArea { anchors.fill: parent; onClicked: clickProcess.running = true }
 }

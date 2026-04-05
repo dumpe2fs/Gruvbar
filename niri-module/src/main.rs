@@ -186,8 +186,8 @@ fn main() {
                             let _ = io::stdout().flush();
                         }
                     }
-                    "WindowFocused" => {
-                        if let Some(id) = data.get("window_id").and_then(|id| id.as_u64()) {
+                    "WindowFocusChanged" => {
+                        if let Some(id) = data.get("id").and_then(|id| id.as_u64()) {
                             for w in cached_windows.values_mut() {
                                 w.is_focused = w.id == id;
                             }

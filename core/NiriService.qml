@@ -7,17 +7,49 @@ Item {
 
     property string activeWindow: ""
     property string currentLayout: ""
+    property int memoryUsage: 0
+    property string networkStatus: "disconnected"
+    property string networkDevice: ""
+    property string networkName: ""
+    property int audioVolume: 0
+    property bool audioMuted: false
 
-       // Stream with 'script' to trick niri into unbuffered TTY mode
+    function parseLine(data) {
+        if (!data) return;
+        if (data.startsWith("L:")) {
+            currentLayout = data.substring(2);
+        } else if (data.startsWith("W:")) {
+            activeWindow = data.substring(2);
+        } else if (data.startsWith("M:")) {
+            memoryUsage = parseInt(data.substring(2));
+        } else if (data.startsWith("N:")) {
+            var parts = data.substring(2).split('|');
+            if (parts.length >= 3) {
+                networkStatus = parts[0];
+                networkDevice = parts[1];
+                networkName = parts[2];
+            }
+        } else if (data.startsWith("A:")) {
+            var parts = data.substring(2).split('|');
+            if (parts.length >= 2) {
+                audioVolume = parseInt(parts[0]);
+                audioMuted = parts[1] === "1";
+            }
+        }
+    }
+
+    function switchLayout() {
+        if (rustDaemon.running) {
+            rustDaemon.write("switch\n");
+        }
+    }
+
     Process {
-        id: eventStream
-        command: ["niri", "msg", "event-stream"] 
+        id: rustDaemon
+        command: ["/home/user/.dotfiles/.config/quickshell/quickshell-waybar/niri-module/target/release/niri-module"]
         running: true
         stdout: SplitParser {
-            onRead: data => {
-                if (data.includes("Window")) initialWindow.running = true
-                if (data.includes("Keyboard layouts changed")) initialLayout.running = true
-            }
+            onRead: data => parseLine(data)
         }
         onExited: restartTimer.start()
     }
@@ -25,39 +57,6 @@ Item {
     Timer {
         id: restartTimer
         interval: 1000
-        onTriggered: eventStream.running = true
-    }
-
-    Process {
-        id: initialWindow
-        command: ["niri", "msg", "-j", "focused-window"]
-        running: false
-        stdout: SplitParser { 
-            onRead: data => {
-                try {
-                    var win = JSON.parse(data)
-                    niriService.activeWindow = win ? (win.title || "") : ""
-                } catch(e) {}
-            }
-        }
-    }
-
-    Process {
-        id: initialLayout
-        command: ["niri", "msg", "-j", "keyboard-layouts"]
-        running: false
-        stdout: SplitParser {
-            onRead: data => {
-                try {
-                    var kb = JSON.parse(data)
-                    if (kb && kb.names && kb.current_idx !== undefined) {
-                        var name = kb.names[kb.current_idx]
-                        if (name.toLowerCase().includes("english")) niriService.currentLayout = "EN"
-                        else if (name.toLowerCase().includes("russian")) niriService.currentLayout = "RU"
-                        else niriService.currentLayout = name.substring(0, 2).toUpperCase()
-                    }
-                } catch(e) {}
-            }
-        }
+        onTriggered: rustDaemon.running = true
     }
 }

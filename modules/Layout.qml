@@ -11,15 +11,9 @@ Text {
 
     text: NiriService.currentLayout
 
-    Process {
-        id: switchProcess
-        command: ["niri", "msg", "action", "switch-layout", "next"]
-        running: false
-    }
-
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: switchProcess.running = true
+        onClicked: NiriService.switchLayout()
     }
 }

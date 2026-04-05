@@ -9,7 +9,7 @@ Item {
 
     Process {
         id: proc
-        command: ["/home/user/niri-workspaces-rs/target/release/niri-workspaces"]
+        command: ["/home/user/.config/quickshell/quickshell-waybar/niri-workspaces-rs/target/release/niri-workspaces"]
         running: true
         stdout: SplitParser {
             onRead: (msg) => {

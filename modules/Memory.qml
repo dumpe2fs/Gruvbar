@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import "../styles"
+import "../core"
 
 Text {
     id: memoryText
@@ -9,7 +10,7 @@ Text {
     color: Theme.fg0
     textFormat: Text.StyledText
 
-    property int memUsage: 0
+    property int memUsage: NiriService.memoryUsage
 
     text: "<font size=\"2\"></font> " + memUsage + "%"
 
@@ -18,14 +19,6 @@ Text {
         State { name: "warning"; when: memoryText.memUsage >= 70 && memoryText.memUsage < 90; PropertyChanges { target: memoryText; color: Theme.yellow } }
     ]
 
-    Process {
-        id: memProcess
-        command: ["bash", "-c", "free | awk '/Mem:/ {printf(\"%d\", $3/$2 * 100.0)}'"]
-        running: false
-        stdout: SplitParser { onRead: data => memoryText.memUsage = parseInt(data) }
-    }
-
     Process { id: btopProcess; command: ["kitty", "-e", "btop"]; running: false }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: btopProcess.running = true }
-    Timer { interval: 15000; running: true; repeat: true; triggeredOnStart: true; onTriggered: memProcess.running = true }
 }

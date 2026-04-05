@@ -1,0 +1,4 @@
+[submodule "niri-workspaces-rs"]
+	path = niri-workspaces-rs
+	url = https://github.com/1jehuang/niri-workspaces-rs.git
+
