@@ -1,7 +1,16 @@
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
+use zbus::blocking::Connection;
+use zbus::names::InterfaceName;
+use zbus::zvariant::OwnedValue;
+
+const SPOTIFY_BUS: &str = "org.mpris.MediaPlayer2.spotify_player";
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
 #[derive(Deserialize, Debug, Clone)]
 struct Window {
@@ -46,9 +55,58 @@ fn get_mem_usage() -> Option<u64> {
     }
 }
 
+fn emit_spotify(status: &str, meta: &str, art: &str) {
+    println!("S:{}|{}|{}", status, meta, art);
+    let _ = io::stdout().flush();
+}
+
+fn extract_spotify_state(props: &HashMap<String, OwnedValue>) -> (String, String, String) {
+    let status = props
+        .get("PlaybackStatus")
+        .and_then(|v| <String>::try_from(v.clone()).ok())
+        .unwrap_or_else(|| "Stopped".into());
+
+    let (meta_str, art_url) = props
+        .get("Metadata")
+        .and_then(|v| HashMap::<String, OwnedValue>::try_from(v.clone()).ok())
+        .map(|meta| {
+            let artist = meta
+                .get("xesam:artist")
+                .and_then(|v| Vec::<String>::try_from(v.clone()).ok())
+                .and_then(|a| a.into_iter().next())
+                .unwrap_or_default();
+            let title = meta
+                .get("xesam:title")
+                .and_then(|v| <String>::try_from(v.clone()).ok())
+                .unwrap_or_default();
+            let art = meta
+                .get("mpris:artUrl")
+                .and_then(|v| <String>::try_from(v.clone()).ok())
+                .unwrap_or_default();
+            (format!("{} - {}", artist, title), art)
+        })
+        .unwrap_or_else(|| ("Not running".into(), String::new()));
+
+    (status, meta_str, art_url)
+}
+
+fn spotify_command(conn: &Connection, method: &str) {
+    let _ = conn.call_method(
+        Some(SPOTIFY_BUS),
+        MPRIS_PATH,
+        Some(PLAYER_IFACE),
+        method,
+        &(),
+    );
+}
+
 fn main() {
+    // Shared D-Bus connection for stdin commands
+    let dbus_conn = Connection::session().ok();
+
     // Thread: Stdin (commands from Quickshell)
-    thread::spawn(|| {
+    let stdin_conn = dbus_conn.clone();
+    thread::spawn(move || {
         let stdin = io::stdin();
         for line in stdin.lock().lines().flatten() {
             match line.trim() {
@@ -57,15 +115,20 @@ fn main() {
                         .args(["msg", "action", "switch-layout", "next"])
                         .spawn();
                 }
-                "prev" | "play" | "next" => {
-                    let action = match line.trim() {
-                        "prev" => "previous",
-                        "play" => "play-pause",
-                        _ => "next",
-                    };
-                    let _ = Command::new("playerctl")
-                        .args(["-p", "spotify", action])
-                        .spawn();
+                "prev" => {
+                    if let Some(ref c) = stdin_conn {
+                        spotify_command(c, "Previous");
+                    }
+                }
+                "play" => {
+                    if let Some(ref c) = stdin_conn {
+                        spotify_command(c, "PlayPause");
+                    }
+                }
+                "next" => {
+                    if let Some(ref c) = stdin_conn {
+                        spotify_command(c, "Next");
+                    }
                 }
                 _ => {}
             }
@@ -78,7 +141,7 @@ fn main() {
             println!("M:{}", usage);
             let _ = io::stdout().flush();
         }
-        thread::sleep(std::time::Duration::from_secs(10));
+        thread::sleep(Duration::from_secs(10));
     });
 
     // Thread: Network Monitoring
@@ -103,7 +166,7 @@ fn main() {
             }
             let _ = io::stdout().flush();
         }
-        thread::sleep(std::time::Duration::from_secs(30));
+        thread::sleep(Duration::from_secs(30));
     });
 
     // Thread: Audio Monitoring
@@ -133,7 +196,7 @@ fn main() {
             }
         };
 
-        update_audio(); // Initial update
+        update_audio();
         for line in reader.lines().flatten() {
             if line.contains("sink") {
                 update_audio();
@@ -141,35 +204,96 @@ fn main() {
         }
     });
 
-    // Thread: Spotify Monitoring
+    // Thread: Spotify D-Bus Monitor
     thread::spawn(|| loop {
-        let child = Command::new("playerctl")
-            .args(["-p", "spotify", "metadata", "--format",
-                   "{{status}}|{{artist}} - {{title}}|{{mpris:artUrl}}", "--follow"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
+        let conn = match Connection::session() {
+            Ok(c) => c,
+            Err(_) => {
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        };
 
-        match child {
-            Ok(mut proc) => {
-                if let Some(stdout) = proc.stdout.take() {
-                    let reader = BufReader::new(stdout);
-                    for line in reader.lines().flatten() {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            println!("S:{}", trimmed);
-                            let _ = io::stdout().flush();
-                        }
+        let proxy = match zbus::blocking::fdo::PropertiesProxy::builder(&conn)
+            .destination(SPOTIFY_BUS)
+            .and_then(|b| b.path(MPRIS_PATH))
+            .and_then(|b| b.build())
+        {
+            Ok(p) => p,
+            Err(_) => {
+                emit_spotify("Stopped", "Not running", "");
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        };
+
+        // Read initial state
+        let iface: InterfaceName = PLAYER_IFACE.try_into().unwrap();
+        match proxy.get_all(iface.clone()) {
+            Ok(props) => {
+                let (s, m, a) = extract_spotify_state(&props);
+                emit_spotify(&s, &m, &a);
+            }
+            Err(_) => {
+                emit_spotify("Stopped", "Not running", "");
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        }
+
+        // Listen for property changes
+        let iter = match proxy.receive_properties_changed() {
+            Ok(i) => i,
+            Err(_) => {
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        };
+
+        for signal in iter {
+            if let Ok(args) = signal.args() {
+                if args.interface_name() == PLAYER_IFACE {
+                    // Re-read full state on any change for consistency
+                    if let Ok(props) = proxy.get_all(iface.clone()) {
+                        let (s, m, a) = extract_spotify_state(&props);
+                        emit_spotify(&s, &m, &a);
                     }
                 }
-                let _ = proc.wait();
             }
-            Err(_) => {}
         }
-        // playerctl exited (spotify closed?) — mark stopped, retry after delay
-        println!("S:Stopped|Not running|");
-        let _ = io::stdout().flush();
-        thread::sleep(std::time::Duration::from_secs(3));
+
+        // Signal iterator ended — spotify likely exited
+        emit_spotify("Stopped", "Not running", "");
+        thread::sleep(Duration::from_secs(3));
+    });
+
+    // Thread: Spotify Exit Detector (NameOwnerChanged)
+    thread::spawn(|| {
+        let conn = match Connection::session() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let dbus_proxy = match zbus::blocking::fdo::DBusProxy::new(&conn) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let iter = match dbus_proxy.receive_name_owner_changed() {
+            Ok(i) => i,
+            Err(_) => return,
+        };
+        for signal in iter {
+            if let Ok(args) = signal.args() {
+                if args.name().as_str() == SPOTIFY_BUS {
+                    let gone = args
+                        .new_owner()
+                        .as_ref()
+                        .map_or(true, |o| o.as_str().is_empty());
+                    if gone {
+                        emit_spotify("Stopped", "Not running", "");
+                    }
+                }
+            }
+        }
     });
 
     // Main Loop: Niri Events
