@@ -13,6 +13,9 @@ Item {
     property string networkName: ""
     property int audioVolume: 0
     property bool audioMuted: false
+    property string spotifyStatus: "Stopped"
+    property string spotifyMetadata: "Not running"
+    property string spotifyArtUrl: ""
 
     function parseLine(data) {
         if (!data) return;
@@ -35,12 +38,29 @@ Item {
                 audioVolume = parseInt(parts[0]);
                 audioMuted = parts[1] === "1";
             }
+        } else if (data.startsWith("S:")) {
+            var parts = data.substring(2).split('|');
+            if (parts.length >= 3) {
+                spotifyStatus = parts[0].trim();
+                spotifyMetadata = parts[1].trim();
+                spotifyArtUrl = parts[2].trim();
+            } else if (parts.length >= 2) {
+                spotifyStatus = parts[0].trim();
+                spotifyMetadata = parts[1].trim();
+                spotifyArtUrl = "";
+            }
         }
     }
 
     function switchLayout() {
         if (rustDaemon.running) {
             rustDaemon.write("switch\n");
+        }
+    }
+
+    function spotifyCommand(cmd) {
+        if (rustDaemon.running) {
+            rustDaemon.write(cmd + "\n");
         }
     }
 

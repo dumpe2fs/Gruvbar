@@ -51,10 +51,23 @@ fn main() {
     thread::spawn(|| {
         let stdin = io::stdin();
         for line in stdin.lock().lines().flatten() {
-            if line.trim() == "switch" {
-                let _ = Command::new("niri")
-                    .args(["msg", "action", "switch-layout", "next"])
-                    .spawn();
+            match line.trim() {
+                "switch" => {
+                    let _ = Command::new("niri")
+                        .args(["msg", "action", "switch-layout", "next"])
+                        .spawn();
+                }
+                "prev" | "play" | "next" => {
+                    let action = match line.trim() {
+                        "prev" => "previous",
+                        "play" => "play-pause",
+                        _ => "next",
+                    };
+                    let _ = Command::new("playerctl")
+                        .args(["-p", "spotify", action])
+                        .spawn();
+                }
+                _ => {}
             }
         }
     });
@@ -128,6 +141,37 @@ fn main() {
         }
     });
 
+    // Thread: Spotify Monitoring
+    thread::spawn(|| loop {
+        let child = Command::new("playerctl")
+            .args(["-p", "spotify", "metadata", "--format",
+                   "{{status}}|{{artist}} - {{title}}|{{mpris:artUrl}}", "--follow"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+
+        match child {
+            Ok(mut proc) => {
+                if let Some(stdout) = proc.stdout.take() {
+                    let reader = BufReader::new(stdout);
+                    for line in reader.lines().flatten() {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            println!("S:{}", trimmed);
+                            let _ = io::stdout().flush();
+                        }
+                    }
+                }
+                let _ = proc.wait();
+            }
+            Err(_) => {}
+        }
+        // playerctl exited (spotify closed?) — mark stopped, retry after delay
+        println!("S:Stopped|Not running|");
+        let _ = io::stdout().flush();
+        thread::sleep(std::time::Duration::from_secs(3));
+    });
+
     // Main Loop: Niri Events
     let niri_msg = Command::new("niri")
         .args(["msg", "-j", "event-stream"])
@@ -163,29 +207,38 @@ fn main() {
                             print_layout(&cached_names, idx as usize);
                         }
                     }
-                    "WindowsChanged" | "WorkspaceActivated" | "WindowOpened" | "WindowClosed" => {
-                        // Niri often updates full windows list
+                    "WindowsChanged" => {
                         if let Some(windows) = data.get("windows").and_then(|w| w.as_array()) {
+                            cached_windows.clear();
                             for win_val in windows {
                                 if let Ok(win) = serde_json::from_value::<Window>(win_val.clone()) {
-                                    // If this window is focused, set others to false in our cache
-                                    if win.is_focused {
-                                        for w in cached_windows.values_mut() {
-                                            w.is_focused = false;
-                                        }
-                                    }
                                     cached_windows.insert(win.id, win);
                                 }
                             }
                         }
-                        
-                        // Print currently focused window
-                        if let Some(focused) = cached_windows.values().find(|w| w.is_focused) {
-                            let out = focused.title.as_deref().or(focused.app_id.as_deref()).unwrap_or("");
-                            println!("W:{}", out);
-                            let _ = io::stdout().flush();
+                    }
+                    "WindowOpenedOrChanged" => {
+                        if let Some(win_val) = data.get("window") {
+                            if let Ok(win) = serde_json::from_value::<Window>(win_val.clone()) {
+                                let was_focused = cached_windows.get(&win.id).map_or(false, |w| w.is_focused);
+                                let is_focused = win.is_focused || was_focused;
+                                cached_windows.insert(win.id, win);
+                                if is_focused {
+                                    if let Some(f) = cached_windows.values().find(|w| w.is_focused) {
+                                        let out = f.title.as_deref().or(f.app_id.as_deref()).unwrap_or("");
+                                        println!("W:{}", out);
+                                        let _ = io::stdout().flush();
+                                    }
+                                }
+                            }
                         }
                     }
+                    "WindowClosed" => {
+                        if let Some(id) = data.get("id").and_then(|id| id.as_u64()) {
+                            cached_windows.remove(&id);
+                        }
+                    }
+                    "WorkspaceActivated" => {}
                     "WindowFocusChanged" => {
                         if let Some(id) = data.get("id").and_then(|id| id.as_u64()) {
                             for w in cached_windows.values_mut() {
