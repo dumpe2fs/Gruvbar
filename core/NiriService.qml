@@ -16,6 +16,8 @@ Item {
     property string spotifyStatus: "Stopped"
     property string spotifyMetadata: "Not running"
     property string spotifyArtUrl: ""
+    property int batteryLevel: -1
+    property string batteryStatus: "Unknown"
 
     function parseLine(data) {
         if (!data) return;
@@ -37,6 +39,12 @@ Item {
             if (parts.length >= 2) {
                 audioVolume = parseInt(parts[0]);
                 audioMuted = parts[1] === "1";
+            }
+        } else if (data.startsWith("B:")) {
+            var parts = data.substring(2).split('|');
+            if (parts.length >= 2) {
+                batteryLevel = parseInt(parts[0]);
+                batteryStatus = parts[1].trim();
             }
         } else if (data.startsWith("S:")) {
             var parts = data.substring(2).split('|');

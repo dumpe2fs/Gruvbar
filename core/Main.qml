@@ -17,9 +17,9 @@ PanelWindow {
     }
 
     margins {
-        top: 14
-        left: 14
-        right: 14
+        top: 6
+        left: 10
+        right: 10
     }
 
     height: 30
@@ -30,7 +30,7 @@ PanelWindow {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
-        
+
         // Modules pad 10px inside, or we can use spacing
         padding: 0
         leftPadding: 0
@@ -55,9 +55,11 @@ PanelWindow {
         rightPadding: 10
 
         Network {}
+        Battery {}
         PulseAudio {}
         Memory {}
         Layout {}
         Clock {}
+        Power {}
     }
 }
