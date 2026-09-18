@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "../styles"
 
@@ -9,7 +10,7 @@ Item {
 
     Process {
         id: proc
-        command: ["/home/user/.config/quickshell/quickshell-waybar/niri-workspaces-rs/target/release/niri-workspaces"]
+        command: [Quickshell.shellDir + "/niri-workspaces-rs/target/release/niri-workspaces"]
         running: true
         stdout: SplitParser {
             onRead: (msg) => {

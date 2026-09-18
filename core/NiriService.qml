@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Quickshell
 import Quickshell.Io
 
 Item {
@@ -74,7 +75,7 @@ Item {
 
     Process {
         id: rustDaemon
-        command: ["/home/user/.dotfiles/.config/quickshell/quickshell-waybar/niri-module/target/release/niri-module"]
+        command: [Quickshell.shellDir + "/niri-module/target/release/niri-module"]
         running: true
         stdout: SplitParser {
             onRead: data => parseLine(data)
