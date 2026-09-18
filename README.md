@@ -1,4 +1,4 @@
-# gruvbox-niri-bar
+# Gruvbar
 
 > A clean, responsive, and resilient Waybar-style status bar for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with [Quickshell](https://quickshell.org) and event-driven Rust helper daemons. Styled with the Gruvbox Dark Hard aesthetic.
 
@@ -41,7 +41,7 @@
 
 1. Clone the repository into your Quickshell config directory:
    ```bash
-   git clone https://github.com/weaknessssss/gruvbox-niri-bar.git ~/.config/quickshell/quickshell-waybar
+   git clone https://github.com/dumpe2fs/Gruvbar.git ~/.config/quickshell/quickshell-waybar
    cd ~/.config/quickshell/quickshell-waybar
    ```
 
