@@ -59,6 +59,7 @@ PanelWindow {
         Network {}
         Battery {}
         PowerProfile {}
+        Mic {}
         PulseAudio {}
         Memory {}
         Layout {}
