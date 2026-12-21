@@ -42,7 +42,7 @@ Text {
 
         // Qt forwards presses on other windows of this client (the bar) to the open popup and
         // swallows them, so the bar button never sees a second click. Close on that press instead.
-        HoverHandler { id: popupHover; enabled: profilePopup.visible }
+        HoverHandler { id: popupHover; parent: profileMenu.Overlay.overlay ?? profilePopup.contentItem; enabled: profilePopup.visible }
 
         Basic.Menu {
             id: profileMenu

@@ -7,6 +7,7 @@ import QtQml.Models
 import Quickshell
 import Quickshell.Services.Pipewire
 import Quickshell.Io
+import Quickshell.Bluetooth
 import "../styles"
 
 Row {
@@ -136,6 +137,41 @@ Row {
                 else if (wheel.angleDelta.y < 0) audioText.stepVolume(-1)
             }
         }
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.leftMargin: -modeSlot.width
+            acceptedButtons: Qt.RightButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: btPopup.visible = !btPopup.visible
+        }
+    }
+
+    // Bluetooth menu (right click): paired devices, connected first.
+    readonly property var btAdapter: Bluetooth.defaultAdapter
+    readonly property var btDevices: Bluetooth.devices.values.filter(device => device.paired)
+        .sort((a, b) => b.connected - a.connected)
+    // BlueZ reports a failed connect only as a state falling back, so detect that here.
+    property var btFailed: ({})
+
+    Timer { id: btFailureTimer; interval: 3000; onTriggered: audioText.btFailed = ({}) }
+
+    Instantiator {
+        model: Bluetooth.devices.values
+        delegate: QtObject {
+            id: btWatcher
+            required property var modelData
+            property int last: modelData.state
+            readonly property int now: modelData.state
+            onNowChanged: {
+                if ((last === BluetoothDeviceState.Connecting && now === BluetoothDeviceState.Disconnected)
+                    || (last === BluetoothDeviceState.Disconnecting && now === BluetoothDeviceState.Connected)) {
+                    audioText.btFailed = Object.assign({}, audioText.btFailed, { [modelData.address]: true })
+                    btFailureTimer.restart()
+                }
+                last = now
+            }
+        }
     }
 
     // Wheel steps arriving while wpctl runs are summed and applied in one call afterwards.
@@ -205,7 +241,9 @@ Row {
 
         // Qt forwards presses on other windows of this client (the bar) to the open popup and
         // swallows them, so the bar button never sees a second click. Close on that press instead.
-        HoverHandler { id: popupHover; enabled: outputPopup.visible }
+        // On the overlay (the menu's parent, fills the window) so the rows do not hide hover from it;
+        // contentItem only until the overlay exists, so the handler is never parentless and collected.
+        HoverHandler { id: popupHover; parent: outputMenu.Overlay.overlay ?? outputPopup.contentItem; enabled: outputPopup.visible }
 
         Basic.Menu {
             id: outputMenu
@@ -383,6 +421,211 @@ Row {
                 background: Item {}
 
                 onClicked: audioText.setInputs(audioText.wantMic, !want)
+            }
+        }
+    }
+
+    PopupWindow {
+        id: btPopup
+        visible: false
+        grabFocus: true
+        color: Theme.bg1
+        implicitWidth: 280
+        implicitHeight: btMenu.implicitHeight
+        anchor.item: audioText
+        anchor.edges: Edges.Bottom
+        anchor.gravity: Edges.Bottom
+        anchor.margins.top: 6
+        onVisibleChanged: {
+            if (visible) btMenu.open()
+            else btMenu.close()
+        }
+
+        // Same close-on-press as the output menu, see there.
+        HoverHandler { id: btHover; parent: btMenu.Overlay.overlay ?? btPopup.contentItem; enabled: btPopup.visible }
+
+        Basic.Menu {
+            id: btMenu
+            popupType: Popup.Item
+            parent: btPopup.contentItem
+            x: 0
+            y: 0
+            width: btPopup.width
+            padding: 6
+            spacing: 0
+            onClosed: btPopup.visible = false
+            Overlay.onPressed: if (!btHover.hovered) Qt.callLater(() => btPopup.visible = false)
+
+            background: Rectangle {
+                color: Theme.bg1
+            }
+
+            // Header with the adapter power switch; the knob side is the state.
+            Item {
+                id: btHeader
+                readonly property var adapter: audioText.btAdapter
+                readonly property bool on: !!adapter
+                    && (adapter.state === BluetoothAdapterState.Enabled
+                        || adapter.state === BluetoothAdapterState.Enabling)
+                readonly property bool switchable: !!adapter
+                    && (adapter.state === BluetoothAdapterState.Enabled
+                        || adapter.state === BluetoothAdapterState.Disabled)
+
+                implicitHeight: 28
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    leftPadding: 6
+                    text: "Bluetooth" + (!btHeader.adapter ? "  нет адаптера"
+                        : btHeader.adapter.state === BluetoothAdapterState.Blocked ? "  заблокирован" : "")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 4
+                    color: Theme.gray
+                }
+
+                Rectangle {
+                    id: btSwitch
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 26
+                    height: 14
+                    color: btHeader.on ? Theme.orange : Theme.bg2
+                    opacity: btHeader.switchable ? 1 : 0.4
+                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                    Rectangle {
+                        x: btHeader.on ? parent.width - width - 2 : 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 10
+                        height: 10
+                        color: btHeader.on ? Theme.bg1 : Theme.gray
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: btHeader.switchable
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: btHeader.adapter.enabled = !btHeader.adapter.enabled
+                    }
+                }
+            }
+
+            Basic.MenuSeparator {
+                contentItem: Rectangle { implicitHeight: 1; color: Theme.bg2 }
+            }
+
+            Instantiator {
+                model: audioText.btDevices
+
+                delegate: Basic.CheckDelegate {
+                    id: btItem
+                    required property var modelData
+                    readonly property bool connecting: modelData.state === BluetoothDeviceState.Connecting
+                    readonly property bool disconnecting: modelData.state === BluetoothDeviceState.Disconnecting
+                    readonly property bool waiting: connecting || disconnecting
+                    readonly property bool error: !!audioText.btFailed[modelData.address]
+
+                    implicitHeight: 28
+                    padding: 6
+                    leftPadding: 24
+                    rightPadding: 8
+                    // Status/percent is drawn separately at the right edge so a long name elides first.
+                    readonly property string status: connecting ? "подключение…"
+                        : disconnecting ? "отключение…"
+                        : error ? "ошибка"
+                        : modelData.connected && modelData.batteryAvailable
+                            ? Math.round(modelData.battery * 100) + "%" : ""
+                    text: modelData.name || modelData.address
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 2
+                    highlighted: hovered || visualFocus
+                    enabled: !waiting && !!audioText.btAdapter && audioText.btAdapter.enabled
+                    checked: modelData.connected
+                    nextCheckState: () => checkState
+
+                    indicator: Text {
+                        x: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\uf00c"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize - 4
+                        visible: btItem.checked
+                        color: btLabel.color
+                    }
+                    contentItem: Text {
+                        id: btLabel
+                        text: btItem.text
+                        textFormat: Text.PlainText
+                        font: btItem.font
+                        color: btItem.error ? Theme.red : btItem.waiting ? Theme.fg0 : btItem.checked ? Theme.orange
+                            : btItem.highlighted ? Theme.fg0 : Theme.gray
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        rightPadding: btStatus.text ? btStatus.implicitWidth + 8 : 0
+                        Behavior on color { ColorAnimation { duration: 150 } }
+
+                        Text {
+                            id: btStatus
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: btItem.status
+                            textFormat: Text.PlainText
+                            font: btItem.font
+                            color: btLabel.color
+                        }
+                    }
+                    background: Item {}
+
+                    onClicked: modelData.connected = !modelData.connected
+                }
+
+                // Two static rows (header, separator) come before the devices.
+                onObjectAdded: (index, object) => btMenu.insertItem(index + 2, object)
+                onObjectRemoved: (index, object) => btMenu.removeItem(object)
+            }
+
+            Basic.MenuItem {
+                implicitHeight: 28
+                visible: audioText.btDevices.length === 0
+                height: visible ? implicitHeight : 0
+                enabled: false
+                contentItem: Text {
+                    text: "Нет сопряжённых устройств"
+                    color: Theme.gray
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 4
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Item {}
+            }
+
+            Basic.MenuSeparator {
+                contentItem: Rectangle { implicitHeight: 1; color: Theme.bg2 }
+            }
+
+            Basic.MenuItem {
+                id: mixerItem
+                implicitHeight: 28
+                leftPadding: 24
+                rightPadding: 8
+                text: "Микшер…"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize - 2
+                contentItem: Text {
+                    text: mixerItem.text
+                    textFormat: Text.PlainText
+                    font: mixerItem.font
+                    color: mixerItem.highlighted ? Theme.fg0 : Theme.gray
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                }
+                background: Item {}
+
+                onTriggered: Quickshell.execDetached(["pavucontrol"])
             }
         }
     }
