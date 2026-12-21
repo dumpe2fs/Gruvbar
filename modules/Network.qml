@@ -29,12 +29,11 @@ Text {
     }
 
     Process { id: clickProcess; command: ["kitty", "-e", "nmtui"]; running: false }
-    MouseArea { anchors.fill: parent; onClicked: clickProcess.running = true }
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.RightButton; onClicked: clickProcess.running = true }
 
-    // Wi-Fi menu (right click): visible networks, current first.
+    // Wi-Fi menu (left click): visible networks, current first.
     MouseArea {
         anchors.fill: parent
-        acceptedButtons: Qt.RightButton
         cursorShape: Qt.PointingHandCursor
         onClicked: wifiPopup.visible = !wifiPopup.visible
     }
