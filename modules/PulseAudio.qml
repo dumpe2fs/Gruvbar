@@ -1,30 +1,389 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
+import QtQml.Models
+import Quickshell
+import Quickshell.Services.Pipewire
 import Quickshell.Io
 import "../styles"
-import "../core"
 
-Text {
+Row {
     id: audioText
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.fontSize
-    color: muted ? Theme.gray : Theme.fg0
-    textFormat: Text.StyledText
 
-    property int volume: NiriService.audioVolume
-    property bool muted: NiriService.audioMuted
+    readonly property var sink: Pipewire.defaultAudioSink
+    readonly property int volume: sink && sink.audio ? Math.round(sink.audio.volume * 100) : 0
+    readonly property bool muted: sink && sink.audio ? sink.audio.muted : false
+    property var unavailableOutputs: []
+    readonly property var nodes: Pipewire.nodes.values
+    readonly property var outputs: nodes.filter(node =>
+        node.audio && node.isSink && !node.isStream && unavailableOutputs.indexOf(node.name) === -1)
 
-    text: "<font size=\"2\">" + (muted ? "" : (volume > 50 ? "" : "")) + "</font> " + volume + "%"
+    readonly property bool havePc: Pipewire.defaultAudioSource?.name === "desktop_mic"
+    readonly property bool haveMic: !havePc || nodes.some(node => node.name === "desktop_mic_voice")
 
-    Process { id: clickProcess; command: ["pavucontrol"]; running: false }
-    Process { id: volUpProc; command: ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]; running: false }
-    Process { id: volDownProc; command: ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%-"]; running: false }
+    // Follow PipeWire between requests, including changes made outside the bar.
+    property var requestedInputs: null
+    property bool wantPc: requestedInputs ? requestedInputs.pc : havePc
+    property bool wantMic: requestedInputs ? requestedInputs.mic : haveMic
+    readonly property bool pending: wantPc !== havePc || wantMic !== haveMic
+    readonly property bool failed: failureTimer.running
+    property real pulseOpacity: 1
 
-    MouseArea {
-        anchors.fill: parent
-        onClicked: clickProcess.running = true
-        onWheel: (wheel) => {
-            if (wheel.angleDelta.y > 0) volUpProc.running = true
-            else if (wheel.angleDelta.y < 0) volDownProc.running = true
+    onPendingChanged: {
+        // haveMic depends on havePc. Recheck after both bindings have settled.
+        if (!pending && requestedInputs) {
+            Qt.callLater(() => {
+                if (!pending) requestedInputs = null
+            })
+        }
+    }
+
+    function setInputs(mic, pc) {
+        if (pending || (!mic && !pc)) return
+        failureTimer.stop()
+        requestedInputs = { mic, pc }
+        // PipeWire can confirm before the script exits. The script serializes updates.
+        inputProcess.command = [Quickshell.shellDir + "/scripts/desktop-mic.sh", "set",
+                                mic ? "1" : "0", pc ? "1" : "0"]
+        inputProcess.startDetached()
+    }
+
+    function outputLabel(node) {
+        const name = node.description || node.nickname || node.name
+        const hdmi = name.match(/HDMI\s*\/\s*DisplayPort\s*(\d+)/i)
+        const label = hdmi ? "HDMI / DP " + hdmi[1]
+            : name.replace(/^.*Audio Controller\s+/, "").replace(/\s*\(Stereo\)$/, "")
+        return label.length > 24 ? label.slice(0, 23) + "…" : label
+    }
+
+    PwObjectTracker { objects: audioText.sink ? [audioText.sink] : [] }
+
+    Process { id: inputProcess }
+
+    Timer {
+        interval: 3000
+        running: audioText.requestedInputs !== null
+        onTriggered: {
+            if (!audioText.pending) return
+            failureTimer.pc = audioText.wantPc !== audioText.havePc
+            failureTimer.mic = audioText.wantMic !== audioText.haveMic
+            failureTimer.start()
+            audioText.requestedInputs = null
+        }
+    }
+
+    Timer {
+        id: failureTimer
+        property bool pc
+        property bool mic
+        interval: 2000
+    }
+
+    SequentialAnimation on pulseOpacity {
+        running: audioText.pending
+        loops: Animation.Infinite
+        NumberAnimation { from: 1; to: 0.35; duration: 600; easing.type: Easing.InOutQuad }
+        NumberAnimation { from: 0.35; to: 1; duration: 600; easing.type: Easing.InOutQuad }
+        onStopped: audioText.pulseOpacity = 1
+    }
+
+    Item {
+        id: modeSlot
+        readonly property bool shown: audioText.havePc || audioText.wantPc
+        width: shown ? modeIcon.implicitWidth + 6 : 0
+        height: modeIcon.implicitHeight
+        opacity: shown ? 1 : 0
+        visible: width > 0
+        clip: true
+
+        Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+        Text {
+            id: modeIcon
+            text: "\u{F036C}"
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize
+            color: audioText.pending ? Theme.fg0 : Theme.orange
+            opacity: audioText.pulseOpacity
+            Behavior on color { ColorAnimation { duration: 150 } }
+        }
+    }
+
+    Text {
+        id: volumeLabel
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        color: audioText.muted ? Theme.gray : Theme.fg0
+        textFormat: Text.StyledText
+        text: "<font size=\"2\">" + (audioText.muted ? "" : (audioText.volume > 50 ? "" : "")) + "</font> " + audioText.volume + "%"
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.leftMargin: -modeSlot.width
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: mouse => {
+                if (mouse.button === Qt.MiddleButton)
+                    audioText.setInputs(audioText.wantMic || audioText.wantPc, !audioText.wantPc)
+                else
+                    outputPopup.visible = !outputPopup.visible
+            }
+            onWheel: (wheel) => {
+                if (wheel.angleDelta.y > 0) audioText.stepVolume(1)
+                else if (wheel.angleDelta.y < 0) audioText.stepVolume(-1)
+            }
+        }
+    }
+
+    // Wheel steps arriving while wpctl runs are summed and applied in one call afterwards.
+    property int volumeSteps: 0
+
+    function stepVolume(dir) {
+        volumeSteps += dir
+        flushVolume()
+    }
+
+    function flushVolume() {
+        if (volProc.running || volumeSteps === 0) return
+        const n = volumeSteps
+        volumeSteps = 0
+        volProc.command = ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@",
+                           Math.abs(n) * 5 + "%" + (n > 0 ? "+" : "-")]
+        volProc.running = true
+    }
+
+    Process { id: volProc; onExited: audioText.flushVolume() }
+
+    // PipeWire nodes do not expose port availability; ask its PulseAudio bridge.
+    Process {
+        id: availabilityProcess
+        command: ["env", "LC_ALL=C", "pactl", "--format=json", "list", "sinks"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const sinks = JSON.parse(text)
+                    audioText.unavailableOutputs = sinks.filter(sink =>
+                        sink.ports && sink.ports.length > 0 && sink.ports.every(port =>
+                            port.availability === "not available")).map(sink => sink.name)
+                } catch (error) {
+                    console.warn("Could not read audio output availability:", error)
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 2000
+        running: outputPopup.visible
+        repeat: true
+        onTriggered: availabilityProcess.running = true
+    }
+
+    PopupWindow {
+        id: outputPopup
+        visible: false
+        grabFocus: true
+        color: Theme.bg1
+        implicitWidth: 280
+        implicitHeight: outputMenu.implicitHeight
+        anchor.item: audioText
+        anchor.edges: Edges.Bottom
+        anchor.gravity: Edges.Bottom
+        anchor.margins.top: 6
+        onVisibleChanged: {
+            if (visible) {
+                availabilityProcess.running = true
+                outputMenu.open()
+            } else {
+                outputMenu.close()
+            }
+        }
+
+        // Qt forwards presses on other windows of this client (the bar) to the open popup and
+        // swallows them, so the bar button never sees a second click. Close on that press instead.
+        HoverHandler { id: popupHover; enabled: outputPopup.visible }
+
+        Basic.Menu {
+            id: outputMenu
+            popupType: Popup.Item
+            parent: outputPopup.contentItem
+            x: 0
+            y: 0
+            width: outputPopup.width
+            padding: 6
+            spacing: 0
+            onClosed: outputPopup.visible = false
+            Overlay.onPressed: if (!popupHover.hovered) Qt.callLater(() => outputPopup.visible = false)
+
+            background: Rectangle {
+                color: Theme.bg1
+            }
+
+            Instantiator {
+                model: audioText.outputs
+
+                delegate: Basic.MenuItem {
+                    id: outputItem
+                    required property var modelData
+                    implicitHeight: 28
+                    leftPadding: 24
+                    rightPadding: 8
+                    text: audioText.outputLabel(modelData)
+                    Accessible.name: modelData.description || modelData.nickname || modelData.name
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 2
+                    checked: audioText.sink === modelData
+
+                    indicator: Text {
+                        x: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ""
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize - 4
+                        color: Theme.orange
+                        visible: outputItem.checked
+                    }
+                    contentItem: Text {
+                        text: outputItem.text
+                        textFormat: Text.PlainText
+                        font: outputItem.font
+                        color: outputItem.checked ? Theme.orange : outputItem.highlighted ? Theme.fg0 : Theme.gray
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                    }
+
+                    background: Item {}
+
+                    onTriggered: Pipewire.preferredDefaultAudioSink = modelData
+                }
+
+                onObjectAdded: (index, object) => outputMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => outputMenu.removeItem(object)
+            }
+
+            Basic.MenuItem {
+                implicitHeight: 28
+                visible: audioText.outputs.length === 0
+                height: visible ? implicitHeight : 0
+                enabled: false
+                contentItem: Text {
+                    text: "Нет устройств вывода"
+                    color: Theme.gray
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 4
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Item {}
+            }
+
+            Basic.MenuSeparator {
+                contentItem: Rectangle { implicitHeight: 1; color: Theme.bg2 }
+            }
+
+            Text {
+                text: "Вход"
+                leftPadding: 6
+                bottomPadding: 4
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize - 4
+                color: Theme.gray
+            }
+
+            // CheckDelegate keeps the menu open while PipeWire confirms the change.
+            Basic.CheckDelegate {
+                id: micItem
+                readonly property bool have: audioText.haveMic
+                readonly property bool want: audioText.wantMic
+                readonly property bool error: audioText.failed && failureTimer.mic
+                readonly property bool waiting: have !== want
+
+                implicitHeight: 28
+                padding: 6
+                leftPadding: 24
+                rightPadding: 8
+                text: "Микрофон"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize - 2
+                highlighted: hovered || visualFocus
+                enabled: !audioText.pending
+                checked: have || want
+                nextCheckState: () => checkState
+
+                indicator: Text {
+                    x: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 4
+                    visible: micItem.checked
+                    opacity: micItem.waiting ? audioText.pulseOpacity : 1
+                    color: micLabel.color
+                }
+                contentItem: Text {
+                    id: micLabel
+                    text: micItem.text
+                    textFormat: Text.PlainText
+                    font: micItem.font
+                    color: micItem.error ? Theme.red : micItem.waiting ? Theme.fg0 : micItem.checked ? Theme.orange
+                        : micItem.highlighted ? Theme.fg0 : Theme.gray
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                }
+                background: Item {}
+
+                onClicked: audioText.setInputs(!want, audioText.wantPc)
+            }
+
+            Basic.CheckDelegate {
+                id: pcItem
+                readonly property bool have: audioText.havePc
+                readonly property bool want: audioText.wantPc
+                readonly property bool error: audioText.failed && failureTimer.pc
+                readonly property bool waiting: have !== want
+
+                implicitHeight: 28
+                padding: 6
+                leftPadding: 24
+                rightPadding: 8
+                text: "Звук ПК"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize - 2
+                highlighted: hovered || visualFocus
+                enabled: !audioText.pending
+                checked: have || want
+                nextCheckState: () => checkState
+
+                indicator: Text {
+                    x: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 4
+                    visible: pcItem.checked
+                    opacity: pcItem.waiting ? audioText.pulseOpacity : 1
+                    color: pcLabel.color
+                }
+                contentItem: Text {
+                    id: pcLabel
+                    text: pcItem.text
+                    textFormat: Text.PlainText
+                    font: pcItem.font
+                    color: pcItem.error ? Theme.red : pcItem.waiting ? Theme.fg0 : pcItem.checked ? Theme.orange
+                        : pcItem.highlighted ? Theme.fg0 : Theme.gray
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                }
+                background: Item {}
+
+                onClicked: audioText.setInputs(audioText.wantMic, !want)
+            }
         }
     }
 }

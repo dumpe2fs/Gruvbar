@@ -1,4 +1,5 @@
 Clock 1.0 Clock.qml
+Claude 1.0 Claude.qml
 Memory 1.0 Memory.qml
 Network 1.0 Network.qml
 PulseAudio 1.0 PulseAudio.qml
@@ -8,3 +9,4 @@ Spotify 1.0 Spotify.qml
 Layout 1.0 Layout.qml
 Battery 1.0 Battery.qml
 Power 1.0 Power.qml
+PowerProfile 1.0 PowerProfile.qml

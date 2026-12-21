@@ -23,4 +23,15 @@ QtObject {
     // Font Configuration
     readonly property string fontFamily: "JetBrainsMono Nerd Font"
     readonly property int fontSize: 18
+
+    // Motion: one rhythm for the whole bar
+    readonly property int durFast: 120   // hover, press, color shifts
+    readonly property int durMed: 220    // value changes, show/hide, width
+    readonly property int durSlow: 360   // popups, larger layout moves
+    readonly property int easeOut: Easing.OutCubic
+    readonly property int easeInOut: Easing.InOutCubic
+
+    // Surfaces
+    readonly property int radius: 8
+    readonly property color hoverBg: bg2
 }

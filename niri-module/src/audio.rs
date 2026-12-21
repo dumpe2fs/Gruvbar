@@ -39,10 +39,12 @@ pub fn spawn_audio_monitor(tx: Sender<Event>) -> thread::JoinHandle<()> {
                 }
             }
 
-            let child_res = Command::new("pactl")
-                .args(["subscribe"])
-                .stdout(Stdio::piped())
-                .spawn();
+            let child_res = crate::child::die_with_parent(
+                Command::new("pactl")
+                    .args(["subscribe"])
+                    .stdout(Stdio::piped()),
+            )
+            .spawn();
 
             match child_res {
                 Ok(mut child) => {

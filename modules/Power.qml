@@ -108,13 +108,19 @@ Item {
         }
     }
 
-    // Click outside to close
+    // Click outside to close: covers the whole bar window, closes on any press outside this
+    // module and lets the press through (accepted = false) so other modules still get it.
     MouseArea {
         id: outsideArea
+        parent: powerModule.Window.contentItem
         anchors.fill: parent
         enabled: powerModule.menuOpen
-        z: -1
-        onClicked: powerModule.menuOpen = false
+        z: 1000
+        onPressed: mouse => {
+            mouse.accepted = false
+            if (!powerModule.contains(mapToItem(powerModule, mouse.x, mouse.y)))
+                powerModule.menuOpen = false
+        }
     }
 
     // Processes
@@ -122,17 +128,20 @@ Item {
         id: sleepProc
         command: ["systemctl", "suspend"]
         running: false
+        onExited: code => { if (code !== 0) console.warn("systemctl suspend failed, exit code", code) }
     }
 
     Process {
         id: rebootProc
         command: ["systemctl", "reboot"]
         running: false
+        onExited: code => { if (code !== 0) console.warn("systemctl reboot failed, exit code", code) }
     }
 
     Process {
         id: shutdownProc
         command: ["systemctl", "poweroff"]
         running: false
+        onExited: code => { if (code !== 0) console.warn("systemctl poweroff failed, exit code", code) }
     }
 }

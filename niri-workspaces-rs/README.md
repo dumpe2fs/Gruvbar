@@ -11,7 +11,8 @@ https://github.com/user-attachments/assets/7fb1fea8-ff79-489a-80f3-63fb1a20cf32
 ## Features
 
 - **Visual bars instead of numbers** — each window is rendered as a colored bar.
-- **Event-driven daemon mode** — keeps a persistent niri socket connection and emits JSON updates only when workspace/window state changes.
+- **Event-driven daemon mode** — applies workspace/window snapshots and deltas directly from one persistent niri event stream, without querying state again for each event. Flushes changed JSON immediately to stdout.
+- **Terminal detection cache** — reuses `/proc` results for 500 ms during event bursts; refreshes on the next event after expiration.
 - **App-aware coloring** — built-in colors for Chrome (red), Firefox, Discord/Vesktop, Spotify, Todoist, Gmail, and terminals.
 - **Terminal app detection via `/proc`** — detects `jcode`, Claude, Codex, and Neovim/Vim running inside terminal windows.
 - **Terminal support** — works with Alacritty, Kitty, Ghostty, Foot, and Footclient.
@@ -38,6 +39,23 @@ https://github.com/user-attachments/assets/7fb1fea8-ff79-489a-80f3-63fb1a20cf32
 | Rust daemon | **~1.1ms** |
 
 The daemon is **~10-12x faster** than the signal-based approach and **~300x faster** than the original bash script.
+
+### IPC delivery regression check
+
+```bash
+cargo build --release --offline
+python3 tests/ipc_delivery.py
+# Optionally compare with a previously saved binary:
+python3 tests/ipc_delivery.py --baseline /tmp/niri-workspaces-before
+```
+
+This uses a local fake niri Unix socket and measures event-send to JSON-read latency
+at the stdout boundary consumed by Quickshell. It verifies that no snapshot
+requests occur after subscribing, 80 activations arrive in order, active-window
+and layout deltas update the output, window moves/closures and focus clearing work,
+and reconnecting replaces cached state. Runs with zero and 10 ms simulated
+snapshot-response delays. It does not measure compositor event generation or QML
+painting time.
 
 ## Installation
 

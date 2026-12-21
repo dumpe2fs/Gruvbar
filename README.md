@@ -8,9 +8,11 @@
 
 - **Workspaces & App Indicators:** Dynamic workspace indicator with app-specific colors and tmux indicator (powered by `niri-workspaces-rs`).
 - **Active Window:** Displays the currently focused window title or application name.
-- **Spotify MPRIS:** Displays playback status, track metadata, album artwork, and includes interactive controls (Previous, Play/Pause, Next).
+- **Spotify MPRIS:** Displays track metadata, album artwork, and interactive controls (Previous, Play/Pause, Next). Automatically hides while paused or stopped.
+- **Claude Limits:** Compact centered badge with remaining Claude subscription quota and progress bars for the 5h / 7d windows, with reset times on hover, low-quota colors, and click to refresh. Polls every 5 minutes using Claude Code's OAuth token. Hidden until fresh quotas arrive, while the token is missing or expired, and after a failed request (retried after 1 minute); a rate-limited request keeps the last values.
 - **Network Monitor:** Native D-Bus integration with `NetworkManager` (zero process polling overhead; displays Wi-Fi SSID, Ethernet interface, or disconnected state).
-- **Audio Control:** Real-time volume and mute tracking via PipeWire / WirePlumber.
+- **Audio Control:** Real-time volume and mute tracking via PipeWire / WirePlumber. Left-click to choose the default audio output (speakers, headphones, HDMI, etc.); scrolling adjusts volume.
+- **Power Profile:** Choose energy saving, balanced, or performance from a popup menu. The performance option appears when the system supports it.
 - **Keyboard Layout:** Live layout indicator (e.g. `EN`, `RU`) with click-to-switch support via Niri IPC.
 - **Memory & Battery:** Lightweight `/proc` and `/sys` readers for RAM consumption and battery levels.
 - **Power Menu:** Subtle power icon opening an inline menu for Sleep, Reboot, and Poweroff.
@@ -34,6 +36,10 @@
 - **Rust Toolchain:** `cargo` and `rustc` (2021 edition)
 - **Font:** JetBrainsMono Nerd Font
 - **Audio / Network:** PipeWire (`wpctl`, `pactl`), NetworkManager
+- **Power profiles:** A service implementing `org.freedesktop.UPower.PowerProfiles`. On systems using TLP, install `tlp-pd` instead of `power-profiles-daemon`; TLP alone does not provide this interface.
+- **Claude module:** Python 3 (standard library only) and a Claude Code login with a Pro/Max subscription. Reads `$CLAUDE_CONFIG_DIR/.credentials.json` (default: `~/.claude/.credentials.json`).
+
+The Claude module queries the undocumented `https://api.anthropic.com/api/oauth/usage` endpoint, so its format may change without notice. It only reads the token and never refreshes it, so Claude Code's own login is never rotated; after the token expires, the module reappears within 5 seconds of Claude Code renewing it. Its helper can be checked independently with `python3 scripts/claude-limits.py`. The panel runs it with `--watch`; `refresh` on stdin requests an immediate update. Tests: `python3 -B -m unittest discover -s scripts/tests -v`.
 
 ---
 
@@ -67,3 +73,14 @@ spawn-at-startup "quickshell" "-p" "/home/YOUR_USERNAME/.config/quickshell/quick
 ```
 
 *(Replace `/home/YOUR_USERNAME/...` with your actual path)*
+
+The bar uses the top layer to stay above normal windows and let fullscreen
+windows cover it. It remains fixed while switching workspaces. Keep its Niri layer rule outside the
+backdrop (replace any existing rule that sets this to `true`):
+
+```kdl
+layer-rule {
+    match namespace="waybar-quickshell"
+    place-within-backdrop false
+}
+```

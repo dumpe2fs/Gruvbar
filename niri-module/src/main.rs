@@ -1,4 +1,5 @@
 mod audio;
+mod child;
 mod network;
 mod niri;
 mod output;
@@ -32,9 +33,15 @@ fn main() {
     for line in stdin.lock().lines().map_while(Result::ok) {
         match line.trim() {
             "switch" => {
-                let _ = Command::new("niri")
+                if let Ok(mut c) = Command::new("niri")
                     .args(["msg", "action", "switch-layout", "next"])
-                    .spawn();
+                    .spawn()
+                {
+                    // reap the child so it does not stay a zombie
+                    std::thread::spawn(move || {
+                        let _ = c.wait();
+                    });
+                }
             }
             "prev" => {
                 if let Some(ref c) = dbus_conn {

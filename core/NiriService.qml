@@ -19,21 +19,29 @@ Item {
     property string spotifyArtUrl: ""
     property int batteryLevel: -1
     property string batteryStatus: "Unknown"
+    property double daemonStartedAt: Date.now()
+
+    // Reverses the daemon's field escaping: \\ -> \, \p -> |, \n -> LF, \r -> CR
+    function unesc(s) {
+        return s.replace(/\\(.)/g, function(m, c) {
+            return c === "n" ? "\n" : c === "r" ? "\r" : c === "p" ? "|" : c;
+        });
+    }
 
     function parseLine(data) {
         if (!data) return;
         if (data.startsWith("L:")) {
-            currentLayout = data.substring(2);
+            currentLayout = unesc(data.substring(2));
         } else if (data.startsWith("W:")) {
-            activeWindow = data.substring(2);
+            activeWindow = unesc(data.substring(2));
         } else if (data.startsWith("M:")) {
             memoryUsage = parseInt(data.substring(2));
         } else if (data.startsWith("N:")) {
             var parts = data.substring(2).split('|');
             if (parts.length >= 3) {
                 networkStatus = parts[0];
-                networkDevice = parts[1];
-                networkName = parts[2];
+                networkDevice = unesc(parts[1]);
+                networkName = unesc(parts[2]);
             }
         } else if (data.startsWith("A:")) {
             var parts = data.substring(2).split('|');
@@ -50,12 +58,12 @@ Item {
         } else if (data.startsWith("S:")) {
             var parts = data.substring(2).split('|');
             if (parts.length >= 3) {
-                spotifyStatus = parts[0].trim();
-                spotifyMetadata = parts[1].trim();
-                spotifyArtUrl = parts[2].trim();
+                spotifyStatus = unesc(parts[0]).trim();
+                spotifyMetadata = unesc(parts[1]).trim();
+                spotifyArtUrl = unesc(parts[2]).trim();
             } else if (parts.length >= 2) {
-                spotifyStatus = parts[0].trim();
-                spotifyMetadata = parts[1].trim();
+                spotifyStatus = unesc(parts[0]).trim();
+                spotifyMetadata = unesc(parts[1]).trim();
                 spotifyArtUrl = "";
             }
         }
@@ -80,12 +88,22 @@ Item {
         stdout: SplitParser {
             onRead: data => parseLine(data)
         }
-        onExited: restartTimer.start()
+        // running goes false on exit AND on failed start (onExited is not emitted then)
+        onRunningChanged: {
+            if (running) {
+                niriService.daemonStartedAt = Date.now();
+                return;
+            }
+            // backoff: double the delay while the daemon dies quickly, reset after a stable run
+            restartTimer.interval = Date.now() - niriService.daemonStartedAt > 30000
+                ? 1000 : Math.min(restartTimer.interval * 2, 30000);
+            restartTimer.start();
+        }
     }
 
     Timer {
         id: restartTimer
         interval: 1000
-        onTriggered: rustDaemon.running = true
+        onTriggered: if (!rustDaemon.running) rustDaemon.running = true
     }
 }

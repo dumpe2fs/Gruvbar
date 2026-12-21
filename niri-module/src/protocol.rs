@@ -39,21 +39,49 @@ pub fn normalize_layout_name(name: &str) -> String {
     }
 }
 
+/// Make a free-text field safe for the line protocol: `\` -> `\\`, `|` -> `\p`, LF -> `\n`, CR -> `\r`.
+/// NiriService.qml reverses this; values without these characters are unchanged.
+pub fn escape_field(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '|' => out.push_str("\\p"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn format_event(event: &Event) -> String {
     match event {
         Event::Memory(usage) => format!("M:{}", usage),
-        Event::Battery { capacity, status } => format!("B:{}|{}", capacity, status),
+        Event::Battery { capacity, status } => {
+            format!("B:{}|{}", capacity, escape_field(status))
+        }
         Event::Network {
             status,
             device,
             name,
-        } => format!("N:{}|{}|{}", status, device, name),
+        } => format!(
+            "N:{}|{}|{}",
+            escape_field(status),
+            escape_field(device),
+            escape_field(name)
+        ),
         Event::Audio { volume, muted } => {
             format!("A:{}|{}", volume, if *muted { "1" } else { "0" })
         }
-        Event::Spotify { status, meta, art } => format!("S:{}|{}|{}", status, meta, art),
-        Event::Layout(layout) => format!("L:{}", layout),
-        Event::Window(title) => format!("W:{}", title),
+        Event::Spotify { status, meta, art } => format!(
+            "S:{}|{}|{}",
+            escape_field(status),
+            escape_field(meta),
+            escape_field(art)
+        ),
+        Event::Layout(layout) => format!("L:{}", escape_field(layout)),
+        Event::Window(title) => format!("W:{}", escape_field(title)),
     }
 }
 
@@ -156,6 +184,29 @@ mod tests {
             "W:Alacritty - Terminal"
         );
         assert_eq!(format_event(&Event::Window("".into())), "W:");
+    }
+
+    #[test]
+    fn test_escape_special_characters() {
+        assert_eq!(
+            format_event(&Event::Network {
+                status: "wifi".into(),
+                device: "wlan0".into(),
+                name: "Home|5G".into()
+            }),
+            "N:wifi|wlan0|Home\\p5G"
+        );
+        assert_eq!(
+            format_event(&Event::Window("a\nM:99\r\\b".into())),
+            "W:a\\nM:99\\r\\\\b"
+        );
+        let line = format_event(&Event::Spotify {
+            status: "Playing".into(),
+            meta: "A | B".into(),
+            art: "".into(),
+        });
+        assert_eq!(line.matches('|').count(), 2);
+        assert!(!line.contains('\n'));
     }
 
     #[test]

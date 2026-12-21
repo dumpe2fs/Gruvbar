@@ -7,7 +7,8 @@ import "../modules"
 PanelWindow {
     id: windowWindow
 
-    WlrLayershell.layer: WlrLayer.Bottom
+    // Stay above normal windows; let fullscreen windows cover the bar.
+    WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "waybar-quickshell"
 
     anchors {
@@ -22,7 +23,7 @@ PanelWindow {
         right: 10
     }
 
-    height: 30
+    implicitHeight: 30
     color: Theme.bg1
 
     Row {
@@ -44,6 +45,7 @@ PanelWindow {
         anchors.centerIn: parent
         spacing: 6
 
+        Claude {}
         Spotify {}
     }
 
@@ -56,6 +58,7 @@ PanelWindow {
 
         Network {}
         Battery {}
+        PowerProfile {}
         PulseAudio {}
         Memory {}
         Layout {}

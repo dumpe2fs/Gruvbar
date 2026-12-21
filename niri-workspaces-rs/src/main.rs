@@ -1,21 +1,31 @@
 use niri_ipc::socket::Socket;
+use niri_ipc::state::{EventStreamStatePart, WindowsState, WorkspacesState};
 use niri_ipc::{Event, Request, Response, Window, Workspace};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Write};
+use std::time::{Duration, Instant};
 
 fn main() {
+    let mut last_error = String::new();
     loop {
         if let Err(e) = run_daemon() {
-            eprintln!("Daemon error: {}, reconnecting in 1s...", e);
+            // Log a repeating failure once, not every retry.
+            let msg = e.to_string();
+            if msg != last_error {
+                eprintln!("Daemon error: {}, reconnecting in 1s...", msg);
+                last_error = msg;
+            }
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }
 }
 
 fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
-    let (workspaces, windows) = fetch_state()?;
-    output_status(&workspaces, &windows);
+    // The stream starts with full workspace/window snapshots, then sends deltas.
+    // Querying snapshots again per event adds two synchronous IPC round trips and
+    // stops us reading the stream while subsequent events accumulate.
     let mut socket = Socket::connect()?;
     let reply = socket.send(Request::EventStream)?;
     match reply {
@@ -23,42 +33,87 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         Ok(other) => return Err(format!("Unexpected response: {:?}", other).into()),
         Err(msg) => return Err(msg.into()),
     }
+    let mut workspaces = WorkspacesState::default();
+    let mut windows = WindowsState::default();
+    let mut have_workspaces = false;
+    let mut have_windows = false;
+    let mut terminal_cache = TerminalCache::default();
+    let mut last_status = String::new();
+    let mut stdout = io::stdout().lock();
     let mut read_event = socket.read_events();
     loop {
-        let event = read_event()?;
-        match event {
-            Event::WorkspacesChanged { .. }
-            | Event::WorkspaceActivated { .. }
-            | Event::WindowsChanged { .. }
-            | Event::WindowOpenedOrChanged { .. }
-            | Event::WindowClosed { .. }
-            | Event::WindowFocusChanged { .. } => {
-                if let Ok((ws, win)) = fetch_state() {
-                    output_status(&ws, &win);
-                }
-            }
+        let event = match read_event() {
+            Ok(event) => event,
+            // A line we cannot parse (event type newer than niri-ipc) was already consumed: skip it.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
+            Err(e) => return Err(e.into()),
+        };
+        match &event {
+            Event::WorkspacesChanged { .. } => have_workspaces = true,
+            Event::WindowsChanged { .. } => have_windows = true,
             _ => {}
+        }
+        let changed = apply_event(&mut workspaces, &mut windows, event);
+        if changed && have_workspaces && have_windows {
+            let ws: Vec<_> = workspaces.workspaces.values().cloned().collect();
+            let win: Vec<_> = windows.windows.values().cloned().collect();
+            let status = render_status(&ws, &win, &mut terminal_cache);
+            if status != last_status {
+                writeln!(stdout, "{status}")?;
+                stdout.flush()?;
+                last_status = status;
+            }
         }
     }
 }
 
-fn fetch_state() -> Result<(Vec<Workspace>, Vec<Window>), Box<dyn std::error::Error>> {
-    let mut socket = Socket::connect()?;
-    let workspaces = match socket.send(Request::Workspaces)? {
-        Ok(Response::Workspaces(ws)) => ws,
-        Ok(other) => return Err(format!("Unexpected: {:?}", other).into()),
-        Err(msg) => return Err(msg.into()),
-    };
-    let mut socket = Socket::connect()?;
-    let windows = match socket.send(Request::Windows)? {
-        Ok(Response::Windows(ws)) => ws,
-        Ok(other) => return Err(format!("Unexpected: {:?}", other).into()),
-        Err(msg) => return Err(msg.into()),
-    };
-    Ok((workspaces, windows))
+fn apply_event(workspaces: &mut WorkspacesState, windows: &mut WindowsState, event: Event) -> bool {
+    // Apply even non-visual events to keep the cached state complete.
+    let changed = matches!(
+        &event,
+        Event::WorkspacesChanged { .. }
+            | Event::WorkspaceActivated { .. }
+            | Event::WorkspaceActiveWindowChanged { .. }
+            | Event::WindowsChanged { .. }
+            | Event::WindowOpenedOrChanged { .. }
+            | Event::WindowClosed { .. }
+            | Event::WindowFocusChanged { .. }
+            | Event::WindowLayoutsChanged { .. }
+    );
+    if let Some(event) = workspaces.apply(event) {
+        windows.apply(event);
+    }
+    changed
 }
 
-fn output_status(workspaces: &[Workspace], windows: &[Window]) {
+#[derive(Default)]
+struct TerminalCache {
+    entries: HashMap<i32, (Instant, (&'static str, bool))>,
+}
+
+impl TerminalCache {
+    fn detect(&mut self, pid: i32) -> (&'static str, bool) {
+        // A focus burst should not repeatedly walk the same process trees.
+        // Recheck on the next event after 500ms so app detection stays fresh.
+        let entry = self
+            .entries
+            .entry(pid)
+            .or_insert_with(|| (Instant::now(), detect_terminal_app(pid as u32)));
+        if entry.0.elapsed() >= Duration::from_millis(500) {
+            *entry = (Instant::now(), detect_terminal_app(pid as u32));
+        }
+        entry.1
+    }
+}
+
+fn render_status(
+    workspaces: &[Workspace],
+    windows: &[Window],
+    terminal_cache: &mut TerminalCache,
+) -> String {
+    terminal_cache
+        .entries
+        .retain(|pid, _| windows.iter().any(|w| w.pid == Some(*pid)));
     let mut pid_counts: HashMap<i32, usize> = HashMap::new();
     for w in windows {
         if let Some(pid) = w.pid {
@@ -76,12 +131,12 @@ fn output_status(workspaces: &[Workspace], windows: &[Window]) {
             {
                 return None;
             }
-            let (app, has_tmux) = detect_terminal_app(pid as u32);
+            let (app, has_tmux) = terminal_cache.detect(pid);
             Some((pid, (app, has_tmux)))
         })
         .collect();
     let mut sorted_workspaces: Vec<&Workspace> = workspaces.iter().collect();
-    sorted_workspaces.sort_by_key(|w| w.idx);
+    sorted_workspaces.sort_by_key(|w| (w.idx, w.id));
     let mut before_focused: Vec<String> = Vec::new();
     let mut after_focused: Vec<String> = Vec::new();
     let mut focused_output = String::new();
@@ -92,7 +147,7 @@ fn output_status(workspaces: &[Workspace], windows: &[Window]) {
             .iter()
             .filter(|w| w.workspace_id == Some(ws.id))
             .collect();
-        ws_windows.sort_by_key(|win| window_sort_key(*win));
+        ws_windows.sort_by_key(|win| window_sort_key(win));
         let win_count = ws_windows.len();
         let ws_name = ws.name.as_deref().unwrap_or("");
         let has_custom_name = !ws_name.is_empty();
@@ -167,7 +222,7 @@ fn output_status(workspaces: &[Workspace], windows: &[Window]) {
         "text": output,
         "tooltip": tooltip
     });
-    println!("{}", json_output.to_string());
+    json_output.to_string()
 }
 
 fn is_terminal(app_id: &str) -> bool {
@@ -240,7 +295,7 @@ fn get_all_descendants(pid: u32) -> std::io::Result<Vec<u32>> {
 fn get_color(app_id: &str, title: &str, pid: Option<i32>, terminal_apps: &HashMap<i32, (&str, bool)>) -> (String, bool) {
     if is_terminal(app_id) {
         let title_lower = title.to_lowercase();
-        let has_tmux = pid.and_then(|p| terminal_apps.get(&p)).map_or(false, |&(_, tmux)| tmux);
+        let has_tmux = pid.and_then(|p| terminal_apps.get(&p)).is_some_and(|&(_, tmux)| tmux);
         if title_lower.contains("jcode") {
             return ("#999999".to_string(), has_tmux);
         } else if is_claude_title(title) {

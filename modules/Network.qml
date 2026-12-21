@@ -14,10 +14,13 @@ Text {
     property string interfaceName: NiriService.networkDevice
     property string essid: NiriService.networkName
 
+    // StyledText parses markup, so SSID / interface names must be escaped to show literally
+    function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+
     text: {
         var iconSize = "<font size=\"2\">"
-        if (status === "wifi") return iconSize + "</font> " + essid
-        if (status === "ethernet") return iconSize + "</font> " + interfaceName
+        if (status === "wifi") return iconSize + "</font> " + esc(essid)
+        if (status === "ethernet") return iconSize + "</font> " + esc(interfaceName)
         return iconSize + "⚠</font> Disconnected"
     }
 

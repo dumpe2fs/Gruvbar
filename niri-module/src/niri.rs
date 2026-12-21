@@ -40,6 +40,16 @@ impl NiriState {
         }
     }
 
+    fn focused_event(&self) -> Event {
+        let name = self
+            .cached_windows
+            .values()
+            .find(|w| w.is_focused)
+            .map(|w| w.display_name().to_string())
+            .unwrap_or_default();
+        Event::Window(name)
+    }
+
     pub fn handle_event_line(&mut self, line: &str) -> Vec<Event> {
         let mut events = Vec::new();
         let v: serde_json::Value = match serde_json::from_str(line) {
@@ -88,6 +98,8 @@ impl NiriState {
                             self.cached_windows.insert(win.id, win);
                         }
                     }
+                    // initial/full state: report the focused window (empty when none)
+                    events.push(self.focused_event());
                 }
             }
             "WindowOpenedOrChanged" => {
@@ -97,31 +109,49 @@ impl NiriState {
                             .cached_windows
                             .get(&win.id)
                             .is_some_and(|w| w.is_focused);
-                        let is_focused = win.is_focused || was_focused;
-                        self.cached_windows.insert(win.id, win);
-                        if is_focused {
-                            if let Some(f) = self.cached_windows.values().find(|w| w.is_focused) {
-                                events.push(Event::Window(f.display_name().to_string()));
+                        let (id, now_focused) = (win.id, win.is_focused);
+                        self.cached_windows.insert(id, win);
+                        if now_focused {
+                            // only one window can be focused
+                            for w in self.cached_windows.values_mut() {
+                                w.is_focused = w.id == id;
                             }
+                        }
+                        if now_focused || was_focused {
+                            events.push(self.focused_event());
                         }
                     }
                 }
             }
             "WindowClosed" => {
                 if let Some(id) = data.get("id").and_then(|id| id.as_u64()) {
-                    self.cached_windows.remove(&id);
+                    if let Some(w) = self.cached_windows.remove(&id) {
+                        if w.is_focused {
+                            events.push(Event::Window(String::new()));
+                        }
+                    }
                 }
             }
-            "WindowFocusChanged" => {
-                if let Some(id) = data.get("id").and_then(|id| id.as_u64()) {
+            "WindowFocusChanged" => match data.get("id") {
+                // id: null -> nothing is focused any more
+                Some(serde_json::Value::Null) => {
                     for w in self.cached_windows.values_mut() {
-                        w.is_focused = w.id == id;
+                        w.is_focused = false;
                     }
-                    if let Some(focused) = self.cached_windows.get(&id) {
-                        events.push(Event::Window(focused.display_name().to_string()));
+                    events.push(Event::Window(String::new()));
+                }
+                Some(v) => {
+                    if let Some(id) = v.as_u64() {
+                        for w in self.cached_windows.values_mut() {
+                            w.is_focused = w.id == id;
+                        }
+                        if let Some(focused) = self.cached_windows.get(&id) {
+                            events.push(Event::Window(focused.display_name().to_string()));
+                        }
                     }
                 }
-            }
+                None => {}
+            },
             _ => {}
         }
 
@@ -136,10 +166,12 @@ pub fn spawn_niri_monitor(tx: Sender<Event>) -> thread::JoinHandle<()> {
         let mut state = NiriState::new();
 
         loop {
-            let child_res = Command::new("niri")
-                .args(["msg", "-j", "event-stream"])
-                .stdout(Stdio::piped())
-                .spawn();
+            let child_res = crate::child::die_with_parent(
+                Command::new("niri")
+                    .args(["msg", "-j", "event-stream"])
+                    .stdout(Stdio::piped()),
+            )
+            .spawn();
 
             match child_res {
                 Ok(mut child) => {
@@ -200,6 +232,49 @@ mod tests {
         let focus_change = r#"{"WindowFocusChanged":{"id":2}}"#;
         let events = state.handle_event_line(focus_change);
         assert_eq!(events, vec![Event::Window("foot".to_string())]);
+    }
+
+    #[test]
+    fn test_window_initial_close_and_null_focus() {
+        let mut state = NiriState::new();
+
+        let initial = r#"{"WindowsChanged":{"windows":[{"id":1,"title":"A","app_id":"a","is_focused":true},{"id":2,"title":"B","app_id":"b","is_focused":false}]}}"#;
+        assert_eq!(
+            state.handle_event_line(initial),
+            vec![Event::Window("A".to_string())]
+        );
+
+        // newly focused window must unfocus the old one
+        let opened = r#"{"WindowOpenedOrChanged":{"window":{"id":3,"title":"C","app_id":"c","is_focused":true}}}"#;
+        assert_eq!(
+            state.handle_event_line(opened),
+            vec![Event::Window("C".to_string())]
+        );
+        assert_eq!(state.cached_windows.values().filter(|w| w.is_focused).count(), 1);
+
+        // closing the focused window clears the title; closing another does not
+        assert!(state.handle_event_line(r#"{"WindowClosed":{"id":2}}"#).is_empty());
+        assert_eq!(
+            state.handle_event_line(r#"{"WindowClosed":{"id":3}}"#),
+            vec![Event::Window(String::new())]
+        );
+
+        let focus = r#"{"WindowFocusChanged":{"id":1}}"#;
+        assert_eq!(
+            state.handle_event_line(focus),
+            vec![Event::Window("A".to_string())]
+        );
+        assert_eq!(
+            state.handle_event_line(r#"{"WindowFocusChanged":{"id":null}}"#),
+            vec![Event::Window(String::new())]
+        );
+        assert!(state.cached_windows.values().all(|w| !w.is_focused));
+
+        // WindowsChanged with no focused window clears the title
+        assert_eq!(
+            state.handle_event_line(r#"{"WindowsChanged":{"windows":[]}}"#),
+            vec![Event::Window(String::new())]
+        );
     }
 
     #[test]
