@@ -25,6 +25,7 @@ REFRESH_INTERVAL = 5 * 60
 TOKEN_INTERVAL = 5
 ERROR_INTERVAL = 60
 REQUEST_TIMEOUT = 15
+CACHE_MAX_AGE = 60 * 60
 UNAVAILABLE = {"ok": False, "error": "Claude limits unavailable."}
 WINDOWS = (("five_hour", "5h"), ("seven_day", "7d"))
 
@@ -111,6 +112,27 @@ def read_limits():
         return UNAVAILABLE
 
 
+def cache_path():
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "gruvbar-claude-limits.json"
+
+
+def read_cache():
+    """Return (output, age) of the last good result, or None. It survives bar reloads."""
+    try:
+        output = json.loads(cache_path().read_text())
+        age = time.time() - output["updatedAt"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (output, age) if 0 <= age < CACHE_MAX_AGE else None
+
+
+def write_cache(output):
+    try:
+        cache_path().write_text(json.dumps(output))
+    except OSError:
+        pass  # only costs an extra request after the next reload
+
+
 def emit(output):
     print(json.dumps(output), flush=True)
 
@@ -146,15 +168,26 @@ class Stdin:
 def watch():
     last_ok = None
     stdin = Stdin()
+    # Every bar reload restarts this script: show the last value and do not repeat a fresh
+    # request, or a series of reloads gets rate limited and leaves the bar empty.
+    cached = read_cache() if access_token() is not None else None
+    if cached:
+        output, age = cached
+        emit(output)
+        last_ok = True
+        if age < REFRESH_INTERVAL:
+            stdin.wait_for_refresh(REFRESH_INTERVAL - age)
     while True:
         has_token = access_token() is not None
         output = read_limits()
         if output is not None and (output["ok"] or last_ok is not False):
             emit(output)
             last_ok = output["ok"]
+            if last_ok:
+                write_cache(output)
         if not has_token:
             interval = TOKEN_INTERVAL  # no request is made, so look for a renewed token often
-        elif output is not None and not output["ok"]:
+        elif not last_ok:  # nothing on screen, including a rate limit on the very first request
             interval = ERROR_INTERVAL
         else:
             interval = REFRESH_INTERVAL

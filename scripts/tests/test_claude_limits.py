@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("claude_limits", Path(__file__).parents[1] / "claude-limits.py")
 limits = importlib.util.module_from_spec(spec)
@@ -26,7 +26,9 @@ class ClaudeLimitsTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        environment = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory.name})
+        environment = patch.dict(os.environ, {
+            "CLAUDE_CONFIG_DIR": directory.name, "XDG_RUNTIME_DIR": directory.name,
+        })
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -88,6 +90,37 @@ class ClaudeLimitsTests(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=error), patch.object(error, "close", wraps=error.close) as close:
                 self.assertEqual(limits.read_limits(), expected)
             close.assert_called_once()
+
+    def run_watch(self, fetch):
+        """Run watch() until its first wait after a request; return (emitted, waits, requests)."""
+        self.write_credentials()
+        waits = []
+
+        def wait(_, timeout):
+            waits.append(timeout)
+            if fetch.called or len(waits) > 1:
+                raise KeyboardInterrupt
+
+        with patch.object(limits, "fetch", fetch), patch.object(limits, "emit") as emit, \
+                patch.object(limits.Stdin, "wait_for_refresh", wait), self.assertRaises(KeyboardInterrupt):
+            limits.watch()
+        return [call.args[0] for call in emit.call_args_list], waits
+
+    def test_reload_shows_cached_value_before_any_request(self):
+        first, _ = self.run_watch(Mock(return_value=usage()))
+        emitted, waits = self.run_watch(Mock(side_effect=limits.RateLimited()))
+        self.assertEqual(emitted, first)
+        self.assertAlmostEqual(waits[0], limits.REFRESH_INTERVAL, delta=5)
+
+    def test_first_request_rate_limited_retries_soon(self):
+        emitted, waits = self.run_watch(Mock(side_effect=limits.RateLimited()))
+        self.assertEqual((emitted, waits), ([], [limits.ERROR_INTERVAL]))
+
+    def test_old_or_broken_cache_is_ignored(self):
+        limits.write_cache({"ok": True, "windows": [], "updatedAt": time.time() - limits.CACHE_MAX_AGE - 1})
+        self.assertIsNone(limits.read_cache())
+        limits.cache_path().write_text("[]")
+        self.assertIsNone(limits.read_cache())
 
 
 if __name__ == "__main__":

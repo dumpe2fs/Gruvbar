@@ -9,7 +9,7 @@
 - **Workspaces & App Indicators:** Dynamic workspace indicator with app-specific colors and tmux indicator (powered by `niri-workspaces-rs`).
 - **Active Window:** Displays the currently focused window title or application name.
 - **Spotify MPRIS:** Displays track metadata, album artwork, and interactive controls (Previous, Play/Pause, Next). Automatically hides while paused or stopped.
-- **Claude Limits:** Compact centered badge with remaining Claude subscription quota and progress bars for the 5h / 7d windows, with reset times on hover, low-quota colors, and click to refresh. Polls every 5 minutes using Claude Code's OAuth token. Hidden until fresh quotas arrive, while the token is missing or expired, and after a failed request (retried after 1 minute); a rate-limited request keeps the last values.
+- **Claude Limits:** Compact centered badge with remaining Claude subscription quota and progress bars for the 5h / 7d windows, with low-quota colors and click to refresh. Polls every 5 minutes using Claude Code's OAuth token. Hidden until fresh quotas arrive, while the token is missing or expired, and after a failed request (retried after 1 minute); a rate-limited request keeps the last values, and they survive bar reloads.
 - **Network Monitor:** Native D-Bus integration with `NetworkManager` (zero process polling overhead; displays Wi-Fi SSID, Ethernet interface, or disconnected state).
 - **Audio Control:** Real-time volume and mute tracking via PipeWire / WirePlumber. Left-click to choose the default audio output (speakers, headphones, HDMI, etc.); scrolling adjusts volume.
 - **Power Profile:** Choose energy saving, balanced, or performance from a popup menu. The performance option appears when the system supports it.
