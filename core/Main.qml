@@ -58,12 +58,12 @@ PanelWindow {
 
         Network {}
         Battery {}
+        Memory {}
         PowerProfile {}
         Mic {}
-        PulseAudio {}
-        Memory {}
-        Layout {}
         Bell {}
+        PulseAudio {}
+        Layout {}
         Clock {}
         Power {}
     }
