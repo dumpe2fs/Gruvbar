@@ -62,6 +62,7 @@ PanelWindow {
         PulseAudio {}
         Memory {}
         Layout {}
+        Bell {}
         Clock {}
         Power {}
     }

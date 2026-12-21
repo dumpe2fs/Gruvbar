@@ -7,6 +7,7 @@ Workspaces 1.0 Workspaces.qml
 Window 1.0 Window.qml
 Spotify 1.0 Spotify.qml
 Layout 1.0 Layout.qml
+Bell 1.0 Bell.qml
 Battery 1.0 Battery.qml
 Power 1.0 Power.qml
 PowerProfile 1.0 PowerProfile.qml
