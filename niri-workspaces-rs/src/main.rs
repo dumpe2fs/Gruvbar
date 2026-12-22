@@ -137,92 +137,38 @@ fn render_status(
         .collect();
     let mut sorted_workspaces: Vec<&Workspace> = workspaces.iter().collect();
     sorted_workspaces.sort_by_key(|w| (w.idx, w.id));
-    let mut before_focused: Vec<String> = Vec::new();
-    let mut after_focused: Vec<String> = Vec::new();
-    let mut focused_output = String::new();
-    let mut current_section = "before";
-    let mut tooltip = String::new();
-    for ws in &sorted_workspaces {
+    let mut rendered_workspaces = Vec::new();
+    for ws in sorted_workspaces {
         let mut ws_windows: Vec<&Window> = windows
             .iter()
             .filter(|w| w.workspace_id == Some(ws.id))
             .collect();
-        ws_windows.sort_by_key(|win| window_sort_key(win));
-        let win_count = ws_windows.len();
-        let ws_name = ws.name.as_deref().unwrap_or("");
-        let has_custom_name = !ws_name.is_empty();
-        if win_count > 0 {
-            if has_custom_name {
-                tooltip.push_str(&format!("{}: {} windows\n", ws_name, win_count));
-            } else {
-                tooltip.push_str(&format!("ws{}: {} windows\n", ws.idx, win_count));
-            }
-        }
-
-        // Skip empty unfocused workspaces entirely
-        if win_count == 0 && !ws.is_focused {
+        if ws_windows.is_empty() && !ws.is_focused {
             continue;
         }
-
-        let ws_output = if win_count == 0 {
-            if ws.idx > 4 {
-                format!("<span color='#888888'>{}</span>", ws.idx)
-            } else {
-                "<span color='#888888'>·</span>".to_string()
-            }
-        } else {
-            let mut output = String::new();
-            if has_custom_name && ws.is_focused {
-                output.push_str(&format!("<span color='#cccccc'>{}</span> ", ws_name));
-            }
-            for win in &ws_windows {
-                let app_id = win.app_id.as_deref().unwrap_or("");
-                let title = win.title.as_deref().unwrap_or("");
-                let (mut color, is_tmux) = get_color(app_id, title, win.pid, &terminal_apps);
-                if !ws.is_focused {
-                    color = dim_color(&color);
-                }
-                let mut bar = if win.is_focused {
-                    "█"
-                } else if !ws.is_focused && ws.active_window_id == Some(win.id) {
-                    "▌"
-                } else {
-                    "|"
-                };
-                if is_tmux && bar == "|" {
-                    bar = "¦";
-                }
-                output.push_str(&format!("<span color='{}'>{}</span>", color, bar));
-            }
-            output
-        };
-        if ws.is_focused {
-            focused_output = ws_output;
-            current_section = "after";
-        } else if current_section == "before" {
-            before_focused.push(ws_output);
-        } else {
-            after_focused.push(ws_output);
-        }
+        ws_windows.sort_by_key(|win| window_sort_key(win));
+        let rendered_windows: Vec<_> = ws_windows
+            .into_iter()
+            .map(|win| {
+                let (color, tmux) = get_color(
+                    win.app_id.as_deref().unwrap_or(""),
+                    win.title.as_deref().unwrap_or(""),
+                    win.pid,
+                    &terminal_apps,
+                );
+                json!({ "id": win.id.to_string(), "color": color, "tmux": tmux })
+            })
+            .collect();
+        rendered_workspaces.push(json!({
+            "id": ws.id.to_string(),
+            "idx": ws.idx,
+            "name": ws.name.as_deref().unwrap_or(""),
+            "focused": ws.is_focused,
+            "active_window_id": ws.active_window_id.map(|id| id.to_string()),
+            "windows": rendered_windows,
+        }));
     }
-    let mut output = String::new();
-    for ws in &before_focused {
-        output.push_str(ws);
-        output.push_str("  ");
-    }
-    output.push_str(&focused_output);
-    for ws in &after_focused {
-        output.push_str("  ");
-        output.push_str(ws);
-    }
-    if tooltip.ends_with('\n') {
-        tooltip.pop();
-    }
-    let json_output = json!({
-        "text": output,
-        "tooltip": tooltip
-    });
-    json_output.to_string()
+    json!({ "workspaces": rendered_workspaces }).to_string()
 }
 
 fn is_terminal(app_id: &str) -> bool {
@@ -332,18 +278,6 @@ fn get_color(app_id: &str, title: &str, pid: Option<i32>, terminal_apps: &HashMa
     if app_id.contains("todoist") { return ("#e06c75".to_string(), false); }
     if app_id.contains("mail.google") { return ("#e5c07b".to_string(), false); }
     ("#666666".to_string(), false)
-}
-
-fn dim_color(hex: &str) -> String {
-    let hex = hex.trim_start_matches('#');
-    if hex.len() != 6 { return format!("#{}", hex); }
-    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
-    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
-    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0);
-    let r = ((r as u32 * 6 / 10) + 30).min(255) as u8;
-    let g = ((g as u32 * 6 / 10) + 30).min(255) as u8;
-    let b = ((b as u32 * 6 / 10) + 30).min(255) as u8;
-    format!("#{:02x}{:02x}{:02x}", r, g, b)
 }
 
 fn window_sort_key(win: &Window) -> (u8, u64, u64, u64) {

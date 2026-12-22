@@ -1,11 +1,6 @@
-"""Exercise the real daemon through a local niri IPC server.
+"""Check event delivery from a fake niri IPC server through the daemon's stdout."""
 
-Run: python3 tests/ipc_delivery.py [path/to/binary]
-Compare: python3 tests/ipc_delivery.py path/to/new --baseline path/to/old
-Latency is event send -> JSON read from the daemon's stdout (the QML boundary).
-"""
 import argparse
-import copy
 import json
 import os
 from pathlib import Path
@@ -13,34 +8,50 @@ import queue
 import socket
 import statistics
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 
-def workspace(id, focused=False):
-    return dict(id=id, idx=id, name=f"ws{id}", output="test-output",
-                is_urgent=False, is_active=focused, is_focused=focused,
-                active_window_id=id)
+FIRST = 2**53
+SECOND = FIRST + 1
+EXTRA = 2**64 - 1
 
 
-def window(id, app):
-    return dict(id=id, title=app, app_id=app, pid=None, workspace_id=id,
-                is_focused=id == 1, is_floating=False, is_urgent=False,
-                focus_timestamp=None, layout=dict(pos_in_scrolling_layout=[1, 1],
+def workspace(id, idx, focused=False, active=None, name=None):
+    return dict(id=id, idx=idx, name=name, output="test-output", is_urgent=False,
+                is_active=focused, is_focused=focused, active_window_id=active)
+
+
+def window(id, workspace_id, app, column=1, pid=None):
+    return dict(id=id, title=app, app_id=app, pid=pid, workspace_id=workspace_id,
+                is_focused=id == FIRST, is_floating=False, is_urgent=False,
+                focus_timestamp=None, layout=dict(pos_in_scrolling_layout=[column, 1],
                 tile_size=[100., 100.], window_size=[100, 100],
                 tile_pos_in_workspace_view=None, window_offset_in_tile=[0., 0.]))
 
 
+def mark(id, color, tmux=False):
+    return dict(id=str(id), color=color, tmux=tmux)
+
+
+def row(id, idx, windows, focused=False, active=None, name=""):
+    return dict(id=str(id), idx=idx, windows=windows, focused=focused, name=name,
+                active_window_id=None if active is None else str(active))
+
+
 class Server:
     def __init__(self, path, delay):
-        self.workspaces = [workspace(1, True), workspace(2)]
-        self.windows = [window(1, "firefox"), window(2, "spotify")]
+        self.workspaces = [
+            workspace(SECOND, 2, active=SECOND, name="music"),
+            workspace(3, 12),
+            workspace(FIRST, 1, True, FIRST),
+        ]
+        self.windows = [window(SECOND, SECOND, "spotify"), window(FIRST, FIRST, "firefox")]
         self.requests = []
         self.connections = []
         self.delay = delay
-        self.lock = threading.Lock()
-        self.ready = threading.Event()
         self.stream = None
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(path)
@@ -61,28 +72,23 @@ class Server:
 
     def handle(self, conn):
         try:
-            request = json.loads(conn.makefile("rb").readline())
-            with self.lock:
-                self.requests.append(request)
+            with conn.makefile("rb") as reader:
+                request = json.loads(reader.readline())
+            self.requests.append(request)
             if request == "EventStream":
                 self.stream = conn
                 self.send({"Ok": "Handled"})
                 self.send({"WorkspacesChanged": {"workspaces": self.workspaces}})
                 self.send({"WindowsChanged": {"windows": self.windows}})
-                self.ready.set()
                 return
             time.sleep(self.delay)
-            with self.lock:
-                values = copy.deepcopy(self.workspaces if request == "Workspaces" else self.windows)
+            values = self.workspaces if request == "Workspaces" else self.windows
             conn.sendall((json.dumps({"Ok": {request: values}}) + "\n").encode())
             conn.close()
         except (OSError, ValueError):
             return
 
     def focus(self, id):
-        with self.lock:
-            for ws in self.workspaces:
-                ws["is_focused"] = ws["is_active"] = ws["id"] == id
         self.send({"WorkspaceActivated": {"id": id, "focused": True}})
 
     def close(self):
@@ -91,110 +97,135 @@ class Server:
             conn.close()
 
 
-def check(binary, delay, baseline=False):
-    with tempfile.TemporaryDirectory(prefix="niri-delivery-") as tmp:
-        path = str(Path(tmp) / "ipc.sock")
-        server = Server(path, delay)
-        proc = subprocess.Popen([str(Path(binary).resolve())],
-                                env={**os.environ, "NIRI_SOCKET": path},
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        outputs = queue.Queue()
-        def read():
-            for line in proc.stdout:
-                outputs.put((time.perf_counter(), json.loads(line)))
-        threading.Thread(target=read, daemon=True).start()
-        def await_text(fragment, since=0):
-            deadline = time.monotonic() + 3
-            while time.monotonic() < deadline:
-                stamp, output = outputs.get(timeout=max(.001, deadline - time.monotonic()))
-                if stamp >= since and fragment in output["text"]:
-                    return stamp, output
-            raise AssertionError(f"No output containing {fragment!r}")
-        try:
-            assert server.ready.wait(3), "Event stream was not subscribed"
-            await_text("ws1")
-            # The old daemon emits startup snapshots multiple times.
-            time.sleep(max(.03, delay * 8))
-            while not outputs.empty():
-                outputs.get_nowait()
-            initial_requests = len(server.requests)
-            latencies = []
-            for i in range(20):
-                id = 2 if i % 2 == 0 else 1
-                started = time.perf_counter()
+def check(binary, delay, target):
+    with tempfile.TemporaryDirectory(prefix="ipc-", dir=target) as tmp:
+        # A relative socket path stays within sockaddr_un even in a long checkout path.
+        server = Server(os.path.relpath(Path(tmp) / "niri.sock"), delay)
+        with subprocess.Popen([str(binary)], env={**os.environ, "NIRI_SOCKET": server.listener.getsockname()},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            outputs = queue.Queue()
+
+            def read():
+                for line in proc.stdout:
+                    stamp = time.perf_counter()
+                    outputs.put((stamp, json.loads(line)))
+
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+
+            firefox = mark(FIRST, "#ff7139")
+            spotify = mark(SECOND, "#1DB954")
+            chrome = mark(EXTRA, "#ea4335")
+            left = row(FIRST, 1, [firefox], True, FIRST)
+            right = row(SECOND, 2, [spotify], active=SECOND, name="music")
+
+            def expect(*rows):
+                stamp, output = outputs.get(timeout=3)
+                assert output == {"workspaces": list(rows)}, output
+                return stamp
+
+            def focus(id):
+                left["focused"] = id == FIRST
+                right["focused"] = id == SECOND
                 server.focus(id)
-                stamp, _ = await_text(f"ws{id}", started)
-                latencies.append((stamp - started) * 1000)
-            focus_requests = len(server.requests) - initial_requests
-            if not baseline:
+
+            try:
+                expect(left, right)
+                latencies = []
+                for i in range(20):
+                    started = time.perf_counter()
+                    focus(SECOND if i % 2 == 0 else FIRST)
+                    latencies.append((expect(left, right) - started) * 1000)
                 assert server.requests == ["EventStream"], server.requests
-                # A burst must deliver every activation in order without polling.
-                while not outputs.empty():
-                    outputs.get_nowait()
+
                 started = time.perf_counter()
                 for i in range(80):
-                    server.focus(2 if i % 2 == 0 else 1)
+                    server.focus(SECOND if i % 2 == 0 else FIRST)
                 for i in range(80):
-                    _, out = outputs.get(timeout=3)
-                    assert f"ws{2 if i % 2 == 0 else 1}" in out["text"], out
+                    left["focused"] = i % 2 != 0
+                    right["focused"] = i % 2 == 0
+                    expect(left, right)
                 burst_ms = (time.perf_counter() - started) * 1000
-                # Active-window deltas were ignored by the old implementation.
-                server.send({"WorkspaceActiveWindowChanged": {"workspace_id": 2, "active_window_id": None}})
-                _, out = await_text("ws1")
-                assert "▌" not in out["text"], out
-                # Layout deltas must reorder bars even without a window snapshot.
-                extra = window(3, "google-chrome")
-                extra["workspace_id"] = 1
-                extra["layout"]["pos_in_scrolling_layout"] = [2, 1]
+
+                # Active-window state and workspace activation can arrive separately.
+                server.send({"WorkspaceActiveWindowChanged": {"workspace_id": SECOND, "active_window_id": None}})
+                right["active_window_id"] = None
+                expect(left, right)
+                focus(SECOND)
+                expect(left, right)
+                server.send({"WorkspaceActiveWindowChanged": {"workspace_id": SECOND, "active_window_id": SECOND}})
+                right["active_window_id"] = str(SECOND)
+                expect(left, right)
+
+                extra = window(EXTRA, FIRST, "google-chrome", column=2)
                 server.send({"WindowOpenedOrChanged": {"window": extra}})
-                _, out = await_text("ws1")
-                assert out["text"].index("#ff7139") < out["text"].index("#ea4335"), out
-                layout = dict(extra["layout"], pos_in_scrolling_layout=[0, 1])
-                server.send({"WindowLayoutsChanged": {"changes": [[3, layout]]}})
-                _, out = await_text("ws1")
-                assert out["text"].index("#ea4335") < out["text"].index("#ff7139"), out
-                # A move updates both workspaces, focus None clears every window.
-                extra["workspace_id"] = 2
+                left["windows"] = [firefox, chrome]
+                expect(left, right)
+                extra["layout"]["pos_in_scrolling_layout"] = [0, 1]
+                server.send({"WindowLayoutsChanged": {"changes": [[EXTRA, extra["layout"]]]}})
+                left["windows"] = [chrome, firefox]
+                expect(left, right)
+                extra["workspace_id"] = SECOND
                 server.send({"WindowOpenedOrChanged": {"window": extra}})
-                _, out = await_text("ws1")
-                assert out["tooltip"] == "ws1: 1 windows\nws2: 2 windows", out
-                server.send({"WindowFocusChanged": {"id": None}})
-                _, out = await_text("ws1")
-                assert "█" not in out["text"], out
-                server.send({"WindowClosed": {"id": 3}})
-                _, out = await_text("ws1")
-                assert "#ea4335" not in out["text"], out
-                # An event type this niri-ipc does not know must be skipped, not drop the stream.
-                server.send({"SomeFutureEvent": {"x": 1}})
-                server.focus(2)
-                _, out = await_text("ws2")
-                server.focus(1)
-                _, out = await_text("ws1")
-                assert server.requests == ["EventStream"], server.requests
-                # Reconnect must discard prior state and emit fresh snapshots.
+                left["windows"], right["windows"] = [firefox], [chrome, spotify]
+                expect(left, right)
+
+                with subprocess.Popen(
+                    [sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.read()", "tmux"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                ) as tmux:
+                    try:
+                        assert tmux.stdout.readline().strip() == "ready"
+                        extra.update(app_id="Alacritty", title="codex", pid=os.getpid())
+                        server.send({"WindowOpenedOrChanged": {"window": extra}})
+                        right["windows"] = [mark(EXTRA, "#56b6c2", True), spotify]
+                        expect(left, right)
+                        server.send({"WindowOpenedOrChanged": {"window": extra}})
+                        server.send({"WindowFocusChanged": {"id": None}})
+                        server.send({"SomeFutureEvent": {"x": 1}})
+                        # Neither an unchanged status nor raw window focus gets a line.
+                        server.focus(3)
+                        left["focused"] = right["focused"] = False
+                        empty = row(3, 12, [], True)
+                        expect(left, right, empty)
+                        server.send({"WindowClosed": {"id": EXTRA}})
+                        right["windows"] = [spotify]
+                        expect(left, right, empty)
+                    finally:
+                        tmux.stdin.close()
+
+                # A workspace snapshot changes the name, index and list together.
+                server.send({"WorkspacesChanged": {"workspaces": [
+                    workspace(SECOND, 1, active=SECOND, name="music & radio"),
+                    workspace(FIRST, 2, True, FIRST),
+                ]}})
+                left.update(idx=2, focused=True)
+                right.update(idx=1, name="music & radio")
+                expect(right, left)
+
+                # Reconnect with a different snapshot to expose any stale cached rows.
+                server.workspaces = [workspace(EXTRA, 5, True, name="fresh")]
+                server.windows = []
                 server.stream.shutdown(socket.SHUT_RDWR)
                 server.stream.close()
-                _, out = await_text("ws1")
-                assert "█" in out["text"], out
+                expect(row(EXTRA, 5, [], True, name="fresh"))
                 assert server.requests == ["EventStream", "EventStream"], server.requests
-                print(f"80-event burst: {burst_ms:.2f} ms; delta/reconnect checks passed")
-            print(f"{'before' if baseline else 'after'}: RPC delay={delay * 1000:.0f} ms, "
-                  f"median={statistics.median(latencies):.3f} ms, max={max(latencies):.3f} ms, "
-                  f"extra requests for 20 activations={focus_requests}")
-        except BaseException:
-            proc.terminate(); print("STDERR:", proc.stderr.read()); raise
-        finally:
-            proc.terminate()
-            proc.wait(timeout=3)
-            server.close()
+                print(f"RPC delay {delay * 1000:.0f} ms: median {statistics.median(latencies):.3f} ms, "
+                      f"max {max(latencies):.3f} ms, 80-event burst {burst_ms:.2f} ms. "
+                      "Ordering, deltas, deduplication and reconnect passed.")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=3)
+                reader.join(timeout=1)
+                server.close()
+                if sys.exc_info()[0] is not None:
+                    print(proc.stderr.read(), file=sys.stderr, end="")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default=str(Path(__file__).resolve().parents[1] / "target/release/niri-workspaces"))
-    parser.add_argument("--baseline")
+    target = Path(__file__).resolve().parents[1] / "target"
+    parser.add_argument("binary", nargs="?", type=Path, default=target / "release/niri-workspaces")
     args = parser.parse_args()
-    for delay in [0., .01]:
-        if args.baseline:
-            check(args.baseline, delay, baseline=True)
-        check(args.binary, delay)
+    for delay in (0., .01):
+        check(args.binary.resolve(), delay, target)

@@ -31,6 +31,14 @@ QtObject {
     readonly property int easeOut: Easing.OutCubic
     readonly property int easeInOut: Easing.InOutCubic
 
+    readonly property int workspaceFocusStiffness: 1391
+    readonly property real workspaceFocusDamping: 0.67
+    readonly property real workspaceFocusStretch: 1.5
+    readonly property real workspaceFocusMinWidth: 0.48
+    readonly property real workspaceFocusGlow: 1
+    readonly property bool reduceMotion:
+        Application.styleHints.accessibility.motionPreference === Qt.ReducedMotion
+
     // Surfaces
     readonly property int radius: 8
     readonly property color hoverBg: bg2
