@@ -1,5 +1,5 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import Quickshell
 import Quickshell.Io
 import "../styles"
 
@@ -16,6 +16,8 @@ Item {
 
     ListModel { id: windowModel }
     property bool available: false
+    property var limits: []
+    readonly property var prankWindows: available ? quotas : null
 
     function refresh() {
         if (limitsProcess.running)
@@ -24,6 +26,7 @@ Item {
 
     // Update rows in place so the bar and color animations run (a new array would recreate the delegates).
     function setWindows(list) {
+        limits = list;
         while (windowModel.count > list.length)
             windowModel.remove(windowModel.count - 1);
         for (let i = 0; i < list.length; i++) {
@@ -53,58 +56,13 @@ Item {
         height: 22
 
         Repeater {
+            id: quotas
             model: windowModel
-            Item {
-                id: quotaWindow
+            ClaudeQuota {
                 required property var model
-                readonly property color windowColor: model.label === "7d" || model.label === "Weekly"
-                    ? Theme.purple : Theme.aqua
-                readonly property color accent: model.remaining <= 10 ? Theme.red
-                    : model.remaining <= 25 ? Theme.yellow : windowColor
-                width: Math.max(100, windowLabel.implicitWidth + remainingLabel.implicitWidth + 14)
+                label: model.label
+                remaining: model.remaining
                 height: limitsRow.height
-
-                Text {
-                    id: windowLabel
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    text: quotaWindow.model.label
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize - 4
-                    color: quotaWindow.windowColor
-                }
-
-                Text {
-                    id: remainingLabel
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    text: Math.round(quotaWindow.model.remaining) + "%"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize - 4
-                    font.weight: Font.DemiBold
-                    color: quotaWindow.accent
-                    Behavior on color { ColorAnimation { duration: Theme.durFast; easing.type: Theme.easeOut } }
-                }
-
-                Rectangle {
-                    id: track
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 1
-                    height: 4
-                    radius: 2
-                    color: Qt.alpha(quotaWindow.accent, 0.18)
-
-                    Rectangle {
-                        width: track.width * Math.max(0, Math.min(100, quotaWindow.model.remaining)) / 100
-                        height: parent.height
-                        radius: parent.radius
-                        color: quotaWindow.accent
-                        Behavior on width { NumberAnimation { duration: Theme.durMed; easing.type: Theme.easeOut } }
-                        Behavior on color { ColorAnimation { duration: Theme.durFast; easing.type: Theme.easeOut } }
-                    }
-                }
             }
         }
     }

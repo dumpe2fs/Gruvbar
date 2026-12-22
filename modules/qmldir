@@ -1,5 +1,9 @@
 Clock 1.0 Clock.qml
 Claude 1.0 Claude.qml
+ClaudeQuota 1.0 ClaudeQuota.qml
+Clawd 1.0 Clawd.qml
+ClawdPranks 1.0 ClawdPranks.qml
+ClawdSprite 1.0 ClawdSprite.qml
 Memory 1.0 Memory.qml
 Network 1.0 Network.qml
 PulseAudio 1.0 PulseAudio.qml

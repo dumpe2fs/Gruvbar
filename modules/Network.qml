@@ -11,21 +11,25 @@ Text {
     id: networkText
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontSize
-    color: status === "disconnected" ? Theme.orange : Theme.fg0
-    textFormat: Text.StyledText
+    color: status === "disconnected" ? Theme.orange : "#83a598"
+    textFormat: Text.PlainText
+    leftPadding: icon.implicitWidth + 6
 
     property string status: NiriService.networkStatus
     property string interfaceName: NiriService.networkDevice
     property string essid: NiriService.networkName
 
-    // StyledText parses markup, so SSID / interface names must be escaped to show literally
-    function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+    text: status === "wifi" ? essid : status === "ethernet" ? interfaceName : "Disconnected"
 
-    text: {
-        var iconSize = "<font size=\"2\">"
-        if (status === "wifi") return iconSize + "</font> " + esc(essid)
-        if (status === "ethernet") return iconSize + "</font> " + esc(interfaceName)
-        return iconSize + "⚠</font> Disconnected"
+    // JetBrains Mono lacks some of these glyphs; the offset centers them on the capitals.
+    Text {
+        id: icon
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: -1
+        text: networkText.status === "wifi" ? "◈" : networkText.status === "ethernet" ? "▣" : "⚠"
+        font.family: "DejaVu Sans"
+        font.pixelSize: networkText.font.pixelSize
+        color: networkText.color
     }
 
     Process { id: clickProcess; command: ["kitty", "-e", "nmtui"]; running: false }

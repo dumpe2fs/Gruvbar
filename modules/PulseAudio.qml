@@ -118,8 +118,17 @@ Row {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
         color: audioText.muted ? Theme.gray : Theme.fg0
-        textFormat: Text.StyledText
-        text: "<font size=\"2\">" + (audioText.muted ? "" : (audioText.volume > 50 ? "" : "")) + "</font> " + audioText.volume + "%"
+        leftPadding: volumeIcon.implicitWidth + 8
+        text: audioText.volume + "%"
+
+        Text {
+            id: volumeIcon
+            anchors.verticalCenter: parent.verticalCenter
+            text: audioText.muted ? "" : (audioText.volume > 50 ? "" : "")
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize - 4
+            color: volumeLabel.color
+        }
 
         MouseArea {
             anchors.fill: parent
