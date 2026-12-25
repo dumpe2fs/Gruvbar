@@ -9,7 +9,7 @@ Text {
     color: Theme.fg0
     
     property string activeWindow: ""
-    property rect stolenCell: Qt.rect(0, 0, 0, 0)
+    property int stolenIndex: -1
 
     function letterToSteal(last = false): var {
         const visibleText = lineMetrics.elidedText;
@@ -20,15 +20,7 @@ Text {
             return null;
         if (!last && index > 0 && visibleText[index - 1].toLowerCase() !== visibleText[index - 1].toUpperCase())
             index--;
-        prefix.text = visibleText.slice(0, index);
-        const from = Math.round(prefix.advanceWidth);
-        prefix.text += visibleText[index];
-        const to = Math.round(prefix.advanceWidth);
-        return {
-            glyph: visibleText[index],
-            cell: Qt.rect(leftPadding + from, Math.floor((height - contentHeight) / 2),
-                Math.max(1, to - from), Math.ceil(contentHeight))
-        };
+        return { glyph: visibleText[index], index };
     }
 
     height: 30
@@ -38,7 +30,9 @@ Text {
     elide: Text.ElideRight
     textFormat: Text.PlainText
 
-    text: activeWindow
+    text: stolenIndex >= 0 && stolenIndex < activeWindow.length
+        ? activeWindow.slice(0, stolenIndex) + " " + activeWindow.slice(stolenIndex + 1)
+        : activeWindow
 
     TextMetrics {
         id: lineMetrics
@@ -46,20 +40,6 @@ Text {
         text: windowText.activeWindow
         elide: Qt.ElideRight
         elideWidth: Math.max(0, windowText.width - windowText.leftPadding)
-    }
-
-    TextMetrics {
-        id: prefix
-        font: windowText.font
-    }
-
-    Rectangle {
-        visible: width > 0
-        x: windowText.stolenCell.x
-        y: windowText.stolenCell.y
-        width: windowText.stolenCell.width
-        height: windowText.stolenCell.height
-        color: Theme.bg1
     }
 
     Behavior on width {
@@ -72,5 +52,8 @@ Text {
         NumberAnimation { target: windowText; property: "opacity"; to: 1; duration: Theme.durFast; easing.type: Theme.easeOut }
     }
 
-    onActiveWindowChanged: titleChange.restart()
+    onActiveWindowChanged: {
+        stolenIndex = -1;
+        titleChange.restart();
+    }
 }

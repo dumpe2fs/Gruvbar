@@ -276,7 +276,7 @@ Item {
                 host.prankPose("JumpingHappy");
             if (tick === 72)
                 host.prankPose("Waving");
-            target.stolenCell = taken ? letter.cell : Qt.rect(0, 0, 0, 0);
+            target.stolenIndex = taken ? letter.index : -1;
             glyph = taken && !(tick >= 46 && tick < 52) ? letter.glyph : "";
             propY = toss ? -17 : -13;
             propTilt = toss ? 18 : 0;
@@ -346,11 +346,18 @@ Item {
         if (changes.shine !== undefined)
             target.trackShine = changes.shine;
         if (changes.hole !== undefined)
-            target.stolenCell = changes.hole ? letter.cell : Qt.rect(0, 0, 0, 0);
+            target.stolenIndex = changes.hole ? letter.index : -1;
         if (changes.move !== undefined)
             host.parkAt(parked + Math.round(excursion * changes.move));
-        if (changes.seconds !== undefined)
+        if (changes.seconds !== undefined) {
             fakeSeconds = changes.seconds ? ("0" + ((clockSecond + 60 - changes.seconds) % 60)).slice(-2) : "";
+            if (fakeSeconds !== "") {
+                if (/\d\d$/.test(target.text))
+                    target.text = target.text.slice(0, -2) + "  ";
+            } else {
+                target.text = Qt.formatDateTime(new Date(), "HH:mm:ss");
+            }
+        }
         glyph = changes.letter ? letter.glyph : changes.glyph ?? glyph;
         bite = changes.bite ?? bite;
         propColor = changes.color ?? propColor;
@@ -371,7 +378,9 @@ Item {
                 item.transform = Array.from(item.transform)
                     .filter(effect => effect !== shift && effect !== tilt && effect !== squeeze);
             if (kind === "steal" || Steps.scenes[kind]?.title)
-                item.stolenCell = Qt.rect(0, 0, 0, 0);
+                item.stolenIndex = -1;
+            if (kind === "rewind" && fakeSeconds !== "")
+                item.text = Qt.formatDateTime(new Date(), "HH:mm:ss");
             if (kind === "nap" || kind === "forge" || kind === "knock" || Steps.scenes[kind]?.quota) {
                 item.trackDip = 0;
                 item.prankValue = -1;
@@ -438,6 +447,10 @@ Item {
         function onXChanged() { pranks.abort(); }
         function onYChanged() { pranks.abort(); }
         function onActiveWindowChanged() { pranks.abort(); }
+        function onTextChanged() {
+            if (pranks.name === "rewind" && pranks.fakeSeconds !== "" && /\d\d$/.test(pranks.target.text))
+                pranks.target.text = pranks.target.text.slice(0, -2) + "  ";
+        }
         function onStatusChanged() { if (pranks.name === "wifi") pranks.checkTarget(); }
         function onRemainingChanged() { if (pranks.name === "forge") pranks.abort(); }
         function onDestroyed() { pranks.abort(); }
@@ -471,7 +484,7 @@ Item {
         color: Theme.bg1
     }
 
-    Rectangle {
+    Item {
         parent: pranks.host.visualParent
         z: 0.5
         visible: pranks.fakeSeconds !== ""
@@ -479,7 +492,6 @@ Item {
         y: Math.round(pranks.originalBounds.y) + pranks.down
         width: Math.ceil(seconds.implicitWidth)
         height: Math.round(pranks.originalBounds.height)
-        color: Theme.bg1
         Text {
             id: seconds
             anchors.fill: parent

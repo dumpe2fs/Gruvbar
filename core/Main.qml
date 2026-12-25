@@ -26,7 +26,8 @@ PanelWindow {
     }
 
     implicitHeight: 30
-    color: Theme.bg1
+    color: Theme.barBg
+    BackgroundEffect.blurRegion: Region { item: windowWindow.contentItem }
 
     IpcHandler {
         target: "clawd"

@@ -41,5 +41,6 @@ QtObject {
 
     // Surfaces
     readonly property int radius: 8
+    readonly property color barBg: Qt.alpha(bg1, 0.6)
     readonly property color hoverBg: bg2
 }
