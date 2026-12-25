@@ -36,6 +36,9 @@ QtObject {
     readonly property real workspaceFocusStretch: 1.5
     readonly property real workspaceFocusMinWidth: 0.48
     readonly property real workspaceFocusGlow: 1
+    readonly property int titleLensDuration: 195
+    readonly property real titleLensBlur: 0.78
+    readonly property real titleLensGlow: 0.25
     readonly property bool reduceMotion:
         Application.styleHints.accessibility.motionPreference === Qt.ReducedMotion
 
